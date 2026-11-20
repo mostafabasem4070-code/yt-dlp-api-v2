@@ -2,6 +2,7 @@ import os
 import json
 import time
 import uuid
+import shutil
 import base64
 import hashlib
 import logging
@@ -843,5 +844,14 @@ def clear_cookies_file(clear_pool: bool = True) -> bool:
 
     if clear_pool:
         _save_cookie_pool_raw([])
+
+    # مسح ملف تعريف المتصفح القديم (.browser_profile) حتى يفتح متصفح الدخول بحساب جديد نظيف عند إعادة التسجيل
+    profile_dir = os.path.join(DATA_DIR, ".browser_profile")
+    if os.path.exists(profile_dir):
+        try:
+            shutil.rmtree(profile_dir, ignore_errors=True)
+            logger.info(f"Cleared saved browser profile at {profile_dir}")
+        except Exception as e:
+            logger.warning(f"Could not clear browser profile: {e}")
 
     return ok

@@ -349,7 +349,12 @@ async def _run_login_session(timeout_minutes: int, headless_override: Optional[b
 
         _update_session(message="جاري فتح متصفح التخفي المستمر...")
 
-        # مجلد البروفايل الدائم لتجنب اعتبار الجلسة مؤقتة/بوت من قِبل جوجل
+        # تهيئة ملف تعريف نظيف لكل جلسة تسجيل دخول جديدة حتى لا يعيد المتصفح استخراج حساب قديم/مدوّر تلقائياً
+        if os.path.exists(BROWSER_PROFILE_DIR):
+            try:
+                shutil.rmtree(BROWSER_PROFILE_DIR, ignore_errors=True)
+            except Exception as rm_err:
+                logger.warning(f"Could not reset browser profile dir: {rm_err}")
         os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
 
         launch_args = [
