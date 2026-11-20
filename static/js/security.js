@@ -29,6 +29,9 @@ async function loadSecuritySettings() {
         }
 
         // 4. Update Advanced Settings
+        const extractOnlyToggle = document.getElementById('extractOnlyModeToggle');
+        if (extractOnlyToggle) extractOnlyToggle.checked = data.extract_only_mode !== false;
+
         const forceIpv6Toggle = document.getElementById('forceIpv6Toggle');
         if (forceIpv6Toggle) forceIpv6Toggle.checked = !!data.force_ipv6;
         
@@ -291,6 +294,7 @@ async function handleClearAllWorkers() {
 async function handleToggleAdvancedSettings() {
     // Collect all values
     const isStrict = document.getElementById('strictModeToggle') ? document.getElementById('strictModeToggle').checked : false;
+    const isExtractOnly = document.getElementById('extractOnlyModeToggle') ? document.getElementById('extractOnlyModeToggle').checked : true;
     const isForceIpv6 = document.getElementById('forceIpv6Toggle') ? document.getElementById('forceIpv6Toggle').checked : false;
     const isUseOauth2 = document.getElementById('useOauth2Toggle') ? document.getElementById('useOauth2Toggle').checked : false;
     const poToken = document.getElementById('poTokenInput') ? document.getElementById('poTokenInput').value.trim() : '';
@@ -306,6 +310,7 @@ async function handleToggleAdvancedSettings() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
                 strict_mode: isStrict,
+                extract_only_mode: isExtractOnly,
                 force_ipv6: isForceIpv6,
                 use_oauth2: isUseOauth2,
                 po_token: poToken,

@@ -11,6 +11,7 @@ ENV/
 .vscode/
 *.log
 security_config.json
+server_config.json
 sessions.json
 cookies.txt
 cookies_runtime.txt
@@ -23,3 +24,4 @@ deploy_to_github.bat
 deploy_to_github.ps1
 deploy_repos.json
 .deploy_repos.json
+.github_deploy_cred.dat

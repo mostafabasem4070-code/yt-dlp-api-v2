@@ -253,8 +253,7 @@ async def stream_muxed_ffmpeg(
         "-map", "0:v:0",
         "-map", "1:a:0",
         "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "128k",
+        "-c:a", "copy" if ("mime=audio%2Fmp4" in audio_url or "mime=audio/mp4" in audio_url or "itag=140" in audio_url or "itag=139" in audio_url) else "aac",
         "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4",
         "pipe:1"
@@ -311,6 +310,13 @@ def build_proxy_url(
     if "workers.dev" in clean_base:
         return f"{clean_base}/?{query}"
 
+    try:
+        from security_manager import sign_stream_token
+        exp, sig = sign_stream_token(direct_url)
+        query += f"&exp={exp}&sig={sig}"
+    except Exception:
+        pass
+
     return f"{clean_base}/api/stream?{query}"
 
 
@@ -320,10 +326,17 @@ def build_mux_proxy_url(
     audio_url: str
 ) -> str:
     """
-    تكوين رابط البث المدمج لحظياً عبر FFmpeg للجودات الفائقة (1080p/2K/4K مع الصوت).
+    تكوين رابط البث المدمج لحظياً عبر FFmpeg للجودات الفائقة (1080p/2K/4K مع الصوت) محمي بتوقيع HMAC مؤقت.
     """
     clean_base = base_url.rstrip("/")
-    return f"{clean_base}/api/stream/mux?video_url={quote(video_url, safe='')}&audio_url={quote(audio_url, safe='')}"
+    extra = ""
+    try:
+        from security_manager import sign_stream_token
+        exp, sig = sign_stream_token(f"{video_url}|{audio_url}")
+        extra = f"&exp={exp}&sig={sig}"
+    except Exception:
+        pass
+    return f"{clean_base}/api/stream/mux?video_url={quote(video_url, safe='')}&audio_url={quote(audio_url, safe='')}{extra}"
 
 
 def clear_stream_metadata_cache() -> int:

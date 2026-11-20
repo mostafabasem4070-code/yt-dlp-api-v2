@@ -93,6 +93,15 @@
                     <span class="nav-badge" id="domainCountBadge">*</span>
                 </button>
 
+                <button class="nav-item" onclick="switchNavTab('tab-server', 'إدارة السيرفر والدومين وشهادة SSL (Ubuntu)', this)">
+                    <div class="nav-item-content">
+                        <!-- GlobeLockIcon -->
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                        <span>السيرفر والدومين و SSL</span>
+                    </div>
+                    <span class="nav-badge" id="sideServerBadge">IP Mode</span>
+                </button>
+
                 <button class="nav-item" onclick="switchNavTab('tab-cookies', 'إدارة كوكيز يوتيوب وصلاحية الجلسة', this)">
                     <div class="nav-item-content">
                         <!-- CookieIcon -->
@@ -981,6 +990,14 @@
                                 </button>
                             </div>
                             
+                            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
+                                <div>
+                                    <div style="font-weight:700; color:var(--success); font-size:0.92rem;">🚀 وضع الاستخراج فقط (Extract-Only Mode — موصى به)</div>
+                                    <div style="font-size:0.78rem; color:var(--text-muted);">يعطّل البث المباشر ودمج FFmpeg عبر السيرفر لتوفير 100% من الباندويدث والمعالج (مع استمرار عمل الروابط المباشرة و Cloudflare Workers بكامل الكفاءة).</div>
+                                </div>
+                                <input type="checkbox" id="extractOnlyModeToggle" checked style="width:20px; height:20px; cursor:pointer;" onchange="handleToggleAdvancedSettings()">
+                            </div>
+
                             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
                                 <div>
                                     <div style="font-weight:700; color:var(--text-main); font-size:0.92rem;">تفعيل IPv6 الإجباري (Force IPv6)</div>
@@ -1266,8 +1283,8 @@
 
                         <div style="display:flex; gap:16px; align-items:center; margin-bottom:12px; font-size:0.88rem; color:var(--text-muted);">
                             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                                <input type="checkbox" id="proxyStreamsCheck" checked>
-                                <span>تحويل الروابط لروابط بث سريع لفك خنق السرعة (Proxy Streams Chunks)</span>
+                                <input type="checkbox" id="proxyStreamsCheck">
+                                <span>تحويل الروابط لبروكسي البث (يستخدم Cloudflare Workers إن وُجدت، أو الروابط المباشرة في وضع الاستخراج فقط)</span>
                             </label>
                         </div>
 
@@ -1367,6 +1384,260 @@
                             <div class="log-entry INFO">[SYSTEM] جارٍ تحميل سجل العمليات الحي...</div>
                         </div>
                     </div>
+                </section>
+
+                <!-- ==================== TAB 9: UBUNTU SERVER, DOMAIN & SSL ==================== -->
+                <section id="tab-server" class="tab-panel">
+
+                    <!-- ENVIRONMENT & ACTIVE URL BANNER -->
+                    <div class="card" id="serverEnvBanner" style="margin-bottom: 22px; border-color: var(--primary);">
+                        <div style="color:var(--text-muted); font-size:0.9rem;">جاري فحص بيئة السيرفر وعنوان الـ IP العام...</div>
+                    </div>
+
+                    <!-- 4 SERVER KPI CARDS -->
+                    <div class="grid-4">
+                        <div class="stat-card" style="cursor:pointer;" onclick="handleCopyServerPublicIp()" title="اضغط لنسخ عنوان الـ IP العام">
+                            <div class="stat-icon indigo">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                            </div>
+                            <div class="stat-info">
+                                <div class="stat-label">عنوان الـ IP العام (اضغط للنسخ)</div>
+                                <div id="srvPublicIpVal" class="stat-value" style="color: var(--primary); font-family: var(--font-mono); font-size:1.15rem;">--</div>
+                                <div id="srvPublicIpSub" class="stat-subtext">جاري الكشف...</div>
+                            </div>
+                        </div>
+
+                        <div class="stat-card">
+                            <div class="stat-icon cyan">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+                            </div>
+                            <div class="stat-info">
+                                <div class="stat-label">بروكسي Nginx العكسي</div>
+                                <div id="srvNginxVal" class="stat-value" style="color: var(--secondary);">--</div>
+                                <div id="srvNginxSub" class="stat-subtext">Reverse Proxy & Streaming</div>
+                            </div>
+                        </div>
+
+                        <div class="stat-card">
+                            <div class="stat-icon emerald">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                            </div>
+                            <div class="stat-info">
+                                <div class="stat-label">شهادة الأمان SSL (HTTPS)</div>
+                                <div id="srvSslVal" class="stat-value" style="color: var(--success);">--</div>
+                                <div id="srvSslSub" class="stat-subtext">Let's Encrypt / Certbot</div>
+                            </div>
+                        </div>
+
+                        <div class="stat-card">
+                            <div class="stat-icon amber">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                            </div>
+                            <div class="stat-info">
+                                <div class="stat-label">الجدار الناري والخدمة (UFW)</div>
+                                <div id="srvFirewallVal" class="stat-value" style="color: var(--warning);">--</div>
+                                <div id="srvFirewallSub" class="stat-subtext">حماية المنافذ و Systemd</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- DOMAIN CONFIGURATION + SSL CERTIFICATE MANAGER -->
+                    <div class="grid-2">
+
+                        <!-- CARD 1: CUSTOM DOMAIN & NGINX REVERSE PROXY -->
+                        <div class="card">
+                            <div class="card-header">
+                                <div class="card-header-title">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                                    <span>ربط الدومين بالسيرفر بدلاً من الـ IP (Domain & Nginx)</span>
+                                </div>
+                            </div>
+
+                            <p style="color:var(--text-muted); font-size:0.86rem; line-height:1.6; margin-bottom:16px;">
+                                وجّه سجل <strong>A Record</strong> من لوحة تحكم الدومين الخاص بك إلى عنوان IP هذا السيرفر، ثم اكتب اسم الدومين أدناه لربطه تلقائياً عبر Nginx مع دعم كامل للبث المقسم <code style="font-family:var(--font-mono);">/api/stream</code> ودمج FFmpeg.
+                            </p>
+
+                            <div class="form-group">
+                                <label class="form-label">اسم الدومين (Domain / Subdomain):</label>
+                                <div class="input-inline-wrap" style="margin-bottom: 6px;">
+                                    <input type="text" id="serverDomainInput" style="direction:ltr; text-align:left; font-family:var(--font-mono);" placeholder="مثال: api.myacademy.com" oninput="refreshNginxConfigPreview()">
+                                    <button type="button" id="btnCheckServerDns" class="btn-action light-primary" onclick="handleCheckServerDns()">
+                                        <span>🔍 فحص DNS</span>
+                                    </button>
+                                </div>
+                                <div id="serverDnsResultBox" style="display:none; padding:10px 14px; border-radius:var(--radius-sm); border:1px solid var(--border-card); font-size:0.82rem; margin-top:8px;"></div>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">البريد الإلكتروني لشهادة SSL (اختياري — لإشعارات Let's Encrypt):</label>
+                                <input type="email" id="serverSslEmailInput" class="form-input" style="direction:ltr; text-align:left; font-family:var(--font-mono);" placeholder="admin@myacademy.com">
+                            </div>
+
+                            <!-- Server Options Checkboxes -->
+                            <div style="display:flex; flex-direction:column; gap:10px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:14px 16px; margin-bottom:18px;">
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.86rem;">
+                                    <span>إجبار التحويل التلقائي إلى HTTPS (Force HTTP → HTTPS 301)</span>
+                                    <input type="checkbox" id="serverForceHttpsToggle" checked onchange="refreshNginxConfigPreview()" style="width:18px; height:18px; cursor:pointer;">
+                                </label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.86rem;">
+                                    <span>تضمين نطاق <code style="font-family:var(--font-mono);">www</code> مع الدومين (للنطاقات الرئيسية فقط)</span>
+                                    <input type="checkbox" id="serverIncludeWwwToggle" onchange="refreshNginxConfigPreview()" style="width:18px; height:18px; cursor:pointer;">
+                                </label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.86rem;">
+                                    <span>تفعيل ترويسة الحماية HSTS (Strict-Transport-Security)</span>
+                                    <input type="checkbox" id="serverHstsToggle" onchange="refreshNginxConfigPreview()" style="width:18px; height:18px; cursor:pointer;">
+                                </label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.86rem;">
+                                    <span>حظر الوصول المباشر عبر عنوان الـ IP (القبول عبر الدومين فقط)</span>
+                                    <input type="checkbox" id="serverBlockIpToggle" onchange="refreshNginxConfigPreview()" style="width:18px; height:18px; cursor:pointer;">
+                                </label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.86rem;">
+                                    <span>إضافة الدومين تلقائياً إلى قائمة الدومينات المصرح لها (Whitelist)</span>
+                                    <input type="checkbox" id="serverAutoWhitelistToggle" checked style="width:18px; height:18px; cursor:pointer;">
+                                </label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:0.8rem; color:var(--text-muted); padding-top:6px; border-top:1px dashed var(--border-subtle);">
+                                    <span>وضع التجربة (Let's Encrypt Staging — لاختبار الإصدار دون استهلاك الحد اليومي)</span>
+                                    <input type="checkbox" id="serverSslStagingToggle" style="width:16px; height:16px; cursor:pointer;">
+                                </label>
+                            </div>
+
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                                <button type="button" id="btnSaveAndIssueSsl" class="btn-action success" style="flex:1; justify-content:center;" onclick="handleSaveServerDomain(true)">
+                                    <span>🔒 ربط الدومين + إصدار SSL تلقائياً</span>
+                                </button>
+                                <button type="button" id="btnSaveServerDomain" class="btn-action primary" onclick="handleSaveServerDomain(false)">
+                                    <span>🌐 حفظ وربط الدومين فقط</span>
+                                </button>
+                                <button type="button" class="btn-action light-danger" onclick="handleRemoveServerDomain()" title="إزالة الدومين والعودة لوضع الـ IP">
+                                    <span>↩️ إلغاء الدومين</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- CARD 2: SSL CERTIFICATE STATUS & LARAVEL ENV INTEGRATION -->
+                        <div style="display:flex; flex-direction:column; gap:20px;">
+                            <div class="card">
+                                <div class="card-header">
+                                    <div class="card-header-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                                        <span>إدارة شهادة SSL المجانية (Let's Encrypt & Certbot)</span>
+                                    </div>
+                                </div>
+
+                                <div id="serverSslDetailsBox" style="background:var(--bg-input); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:16px; margin-bottom:16px;">
+                                    جاري فحص حالة شهادة SSL...
+                                </div>
+
+                                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                                    <button type="button" id="btnIssueSslNow" class="btn-action success" onclick="handleIssueSslCertificate(false)">
+                                        <span>🔐 إصدار شهادة SSL الآن</span>
+                                    </button>
+                                    <button type="button" id="btnRenewSslNow" class="btn-action light-primary" onclick="handleRenewSslCertificate(false)">
+                                        <span>♻️ فحص وتجديد الشهادة</span>
+                                    </button>
+                                    <button type="button" id="btnInstallServerPrereqs" class="btn-action warning" style="display:none;" onclick="handleInstallServerPrerequisites()">
+                                        <span>⚡ تثبيت Nginx و Certbot تلقائياً</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- READY-TO-COPY LARAVEL .ENV SNIPPET -->
+                            <div class="card">
+                                <div class="card-header" style="margin-bottom:12px;">
+                                    <div class="card-header-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+                                        <span>إعدادات الربط الجاهزة لملف .env (Laravel / Client)</span>
+                                    </div>
+                                    <button type="button" class="btn-action light-primary" style="padding:5px 12px; font-size:0.78rem;" onclick="handleCopyLaravelEnvSnippet()">
+                                        <span>📋 نسخ الإعدادات</span>
+                                    </button>
+                                </div>
+                                <pre id="serverLaravelEnvSnippet" style="background:var(--bg-input); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:12px 14px; font-family:var(--font-mono); font-size:0.84rem; color:var(--primary); direction:ltr; text-align:left; overflow-x:auto; margin:0;">YTDLP_API_URL=--</pre>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- SERVER CONTROLS (NGINX, UFW, SYSTEMD) + LIVE OUTPUT & NGINX CONFIG PREVIEW -->
+                    <div class="grid-2">
+
+                        <!-- CARD 3: UBUNTU SERVICES & FIREWALL CONTROLS -->
+                        <div class="card">
+                            <div class="card-header">
+                                <div class="card-header-title">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                                    <span>إدارة خدمات سيرفر Ubuntu والجدار الناري (Nginx / UFW / Systemd)</span>
+                                </div>
+                            </div>
+
+                            <!-- Nginx Controls -->
+                            <div style="margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--border-subtle);">
+                                <div style="font-weight:700; font-size:0.9rem; color:var(--text-main); margin-bottom:10px;">أوامر خادم Nginx</div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                    <button type="button" class="btn-action light-primary" onclick="handleNginxAction('test')">🧪 فحص الإعدادات (nginx -t)</button>
+                                    <button type="button" class="btn-action" onclick="handleNginxAction('reload')">🔄 إعادة تحميل (Reload)</button>
+                                    <button type="button" class="btn-action" onclick="handleNginxAction('restart')">⚡ إعادة تشغيل (Restart)</button>
+                                    <button type="button" class="btn-action" onclick="handleNginxAction('logs')">📄 سجل أخطاء Nginx</button>
+                                </div>
+                            </div>
+
+                            <!-- UFW Firewall Controls -->
+                            <div style="margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--border-subtle);">
+                                <div style="font-weight:700; font-size:0.9rem; color:var(--text-main); margin-bottom:10px;">الجدار الناري UFW وحماية المنافذ</div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                                    <button type="button" class="btn-action success" onclick="handleFirewallAction('setup_recommended')">🛡️ تأمين المنافذ الأساسية (22, 80, 443)</button>
+                                    <button type="button" class="btn-action light-warning" onclick="handleFirewallAction('close_direct_port')">🔒 إغلاق المنفذ المباشر (8000)</button>
+                                    <button type="button" class="btn-action" onclick="handleFirewallAction('open_direct_port')">🔓 فتح المنفذ (8000)</button>
+                                    <button type="button" class="btn-action" onclick="handleFirewallAction('status')">📋 عرض القواعد</button>
+                                </div>
+                                <div id="serverUfwRulesBox" style="background:var(--bg-input); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:10px 12px; max-height:130px; overflow-y:auto;">
+                                    <span style="color:var(--text-muted); font-size:0.82rem;">جاري قراءة قواعد الجدار الناري...</span>
+                                </div>
+                            </div>
+
+                            <!-- Systemd Service Controls -->
+                            <div>
+                                <div style="font-weight:700; font-size:0.9rem; color:var(--text-main); margin-bottom:10px;">خدمة النظام الخلفية (yt-dlp-api.service)</div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                    <button type="button" class="btn-action" onclick="handleSystemdAction('status')">📊 حالة خدمة Systemd</button>
+                                    <button type="button" class="btn-action" onclick="handleSystemdAction('logs')">📜 سجلات Journalctl</button>
+                                    <button type="button" class="btn-action light-danger" onclick="openServerRestartModal()">🔄 ريستارت السيرفر بالكامل</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- CARD 4: LIVE COMMAND OUTPUT & NGINX CONFIG PREVIEW -->
+                        <div class="card" style="display:flex; flex-direction:column;">
+                            <div class="card-header" style="margin-bottom:14px;">
+                                <div class="card-header-title">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+                                    <span>مخرجات العمليات ومعاينة ملف Nginx</span>
+                                </div>
+                                <div class="filter-pills">
+                                    <button type="button" id="btnServerTabOutput" class="filter-pill active" onclick="switchServerConsoleTab('output')">مخرجات التنفيذ</button>
+                                    <button type="button" id="btnServerTabNginx" class="filter-pill" onclick="switchServerConsoleTab('nginx')">معاينة ملف Nginx</button>
+                                </div>
+                            </div>
+
+                            <!-- Pane 1: Live Command Output -->
+                            <div id="serverConsoleOutputPane" style="flex:1; display:block;">
+                                <pre id="serverActionConsoleOutput" style="background:var(--terminal-bg, #0f172a); color:var(--terminal-text, #e2e8f0); border:1px solid var(--terminal-border, #1e293b); border-radius:var(--radius-md); padding:14px 16px; font-family:var(--font-mono); font-size:0.8rem; line-height:1.65; height:360px; overflow:auto; direction:ltr; text-align:left; white-space:pre-wrap; word-break:break-word; margin:0;">[READY] جاهز لتنفيذ عمليات فحص الـ DNS، ربط الدومين، إصدار شهادة SSL، وإدارة Nginx و UFW...</pre>
+                            </div>
+
+                            <!-- Pane 2: Nginx Config Preview -->
+                            <div id="serverNginxPreviewPane" style="flex:1; display:none;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                    <span style="font-size:0.78rem; color:var(--text-muted); font-family:var(--font-mono); direction:ltr;">/etc/nginx/sites-available/yt-dlp-api</span>
+                                    <button type="button" class="btn-action light-primary" style="padding:4px 10px; font-size:0.76rem;" onclick="handleCopyNginxConfig()">
+                                        <span>📋 نسخ ملف Nginx</span>
+                                    </button>
+                                </div>
+                                <pre id="serverNginxConfigCode" style="background:var(--terminal-bg, #0f172a); color:#93c5fd; border:1px solid var(--terminal-border, #1e293b); border-radius:var(--radius-md); padding:14px 16px; font-family:var(--font-mono); font-size:0.78rem; line-height:1.55; height:326px; overflow:auto; direction:ltr; text-align:left; white-space:pre; margin:0;"># جاري توليد معاينة إعداد Nginx...</pre>
+                            </div>
+                        </div>
+
+                    </div>
+
                 </section>
 
             </div>
@@ -1547,6 +1818,7 @@
     <script src="/static/js/cookies.js"></script>
     <script src="/static/js/google_auth.js"></script>
     <script src="/static/js/security.js"></script>
+    <script src="/static/js/server.js"></script>
     <script src="/static/js/terminal.js"></script>
     <script src="/static/js/extractor.js"></script>
     <script src="/static/js/analytics.js"></script>

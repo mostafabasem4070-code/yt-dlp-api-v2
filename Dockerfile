@@ -7,22 +7,33 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     XDG_CACHE_HOME=/app/.cache
 
-# تثبيت الأدوات الأساسية ومكتبة ffmpeg وخادم الشاشة الافتراضية Xvfb والخطوط العربية ومكتبات Chromium
+# تثبيت الأدوات الأساسية ومكتبة ffmpeg وخادم الشاشة الافتراضية Xvfb والخطوط العربية ومكتبات Chromium و libatomic1 (اللازمة لـ playwright/driver/node)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ffmpeg \
     ca-certificates \
     gnupg \
     xvfb \
+    libatomic1 \
     fonts-liberation \
     fonts-dejavu-core \
     fonts-freefont-ttf \
     libnss3 \
+    libnspr4 \
+    libglib2.0-0 \
     libatk1.0-0 \
     libatk-bridge2.0-0 \
     libcups2 \
     libdrm2 \
     libxkbcommon0 \
+    libx11-6 \
+    libx11-xcb1 \
+    libxcb1 \
+    libxext6 \
+    libxcursor1 \
+    libxi6 \
+    libxtst6 \
+    libxrender1 \
     libxcomposite1 \
     libxdamage1 \
     libxfixes3 \
@@ -34,6 +45,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdbus-1-3 \
     libatspi2.0-0 \
     libxshmfence1 \
+    libexpat1 \
+    libfontconfig1 \
     && rm -rf /var/lib/apt/lists/*
 
 # تثبيت Node.js 20 LTS الحديث (اللازم لـ yt-dlp لدعم --permission وحل تحديات n-challenge)
@@ -51,9 +64,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# تثبيت متصفح Chromium في المسار الموحد /ms-playwright مع منح صلاحيات القراءة والتشغيل لأي مستخدم في الحاوية
+# تثبيت متصفح Chromium وتوابعه النظامية في المسار الموحد /ms-playwright مع منح صلاحيات القراءة والتشغيل لأي مستخدم في الحاوية
 RUN mkdir -p /ms-playwright \
     && playwright install chromium \
+    && playwright install-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && chmod -R 777 /ms-playwright
 
 # نسخ وتجهيز كاش مكتبة فك التحديات (challenge-solver) لضمان عمل Deno فورياً سواء عملت الحاوية كـ root أو مستخدم عادي

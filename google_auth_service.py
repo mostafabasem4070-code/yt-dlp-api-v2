@@ -14,6 +14,7 @@ google_auth_service.py
 6. واجهة تحكم تفاعلية متكاملة (نقر، كتابة، تنقل حر بين YouTube ودخول Google و SSO).
 """
 
+import gc
 import os
 import re
 import sys
@@ -335,7 +336,16 @@ async def _run_login_session(timeout_minutes: int, headless_override: Optional[b
             "--disable-blink-features=AutomationControlled",
             "--disable-infobars",
             "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-default-apps",
+            "--disable-sync",
+            "--metrics-recording-only",
+            "--no-first-run",
+            "--mute-audio",
             "--disable-features=IsolateOrigins,site-per-process",
+            "--js-flags=--max-old-space-size=256",
             "--window-size=1280,800",
             "--lang=ar-EG,ar",
         ]
@@ -455,8 +465,8 @@ async def _run_login_session(timeout_minutes: int, headless_override: Optional[b
 
 
 async def _cleanup_browser_resources():
-    """تنظيف وإغلاق موارد المتصفح بأمان."""
-    global _active_context, _active_page, _active_pw
+    """تنظيف وإغلاق موارد المتصفح وخادم الشاشة الافتراضية Xvfb وتحرير الرام بالكامل فور الانتهاء."""
+    global _active_context, _active_page, _active_pw, _xvfb_process
     try:
         if _active_page and not _active_page.is_closed():
             await _active_page.close()
@@ -473,9 +483,26 @@ async def _cleanup_browser_resources():
     except Exception:
         pass
 
+    # إغلاق خادم Xvfb الخلفي فوراً لمنع بقائه في الرام بعد انتهاء تسجيل الدخول
+    if _xvfb_process is not None:
+        try:
+            if _xvfb_process.poll() is None:
+                _xvfb_process.terminate()
+                try:
+                    _xvfb_process.wait(timeout=3)
+                except Exception:
+                    _xvfb_process.kill()
+            if os.environ.get("DISPLAY") == ":99":
+                os.environ.pop("DISPLAY", None)
+            logger.info("Xvfb virtual display terminated and RAM reclaimed.")
+        except Exception as e:
+            logger.debug(f"Xvfb cleanup warning: {e}")
+        _xvfb_process = None
+
     _active_page = None
     _active_context = None
     _active_pw = None
+    gc.collect()
 
 
 # =========================================================================
@@ -516,11 +543,24 @@ async def auto_generate_po_token_and_visitor_data() -> Dict[str, Any]:
                 "--disable-setuid-sandbox",
                 "--disable-blink-features=AutomationControlled",
                 "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--js-flags=--max-old-space-size=256",
                 "--mute-audio"
             ]
         )
         context = await browser.new_context(viewport={"width": 1280, "height": 720})
         page = await context.new_page()
+
+        # حظر الصور والخطوط والـ CSS الثقيلة أثناء استخراج PO Token لتقليل استهلاك الرام والباندويدث بأكثر من 60%
+        async def _abort_heavy_assets(route):
+            if route.request.resource_type in ("image", "font", "stylesheet"):
+                await route.abort()
+            else:
+                await route.continue_()
+
+        await page.route("**/*", _abort_heavy_assets)
 
         def _inspect_request(req):
             nonlocal captured_visitor_data, captured_po_token
@@ -577,6 +617,7 @@ async def auto_generate_po_token_and_visitor_data() -> Dict[str, Any]:
         await pw.stop()
         browser = None
         pw = None
+        gc.collect()
 
         if not captured_visitor_data and not captured_po_token:
             return {

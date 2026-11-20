@@ -127,9 +127,14 @@ async function clearTerminalLogs() {
 }
 
 function startLogsPolling() {
-    loadServerLogs();
     if (logsTimer) clearInterval(logsTimer);
-    logsTimer = setInterval(loadServerLogs, 3500);
+    logsTimer = setInterval(() => {
+        if (document.hidden) return;
+        const activeTab = document.querySelector('.tab-panel.active');
+        if (activeTab && activeTab.id === 'tab-logs') {
+            loadServerLogs();
+        }
+    }, 4000);
 }
 
 function stopLogsPolling() {

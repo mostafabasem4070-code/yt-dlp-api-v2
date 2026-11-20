@@ -68,7 +68,7 @@ def get_writable_data_dir() -> str:
 
     # نسخ الملفات الأولية من BASE_DIR إلى DATA_DIR إن لم تكن موجودة بعد
     if os.path.abspath(candidate) != os.path.abspath(BASE_DIR):
-        for fname in ("security_config.json", "sessions.json", "cookies.txt", "cookies_pool.json", "extraction_stats.db"):
+        for fname in ("security_config.json", "server_config.json", "sessions.json", "cookies.txt", "cookies_pool.json", "extraction_stats.db"):
             src_p = os.path.join(BASE_DIR, fname)
             dst_p = os.path.join(candidate, fname)
             if os.path.exists(src_p) and not os.path.exists(dst_p):
@@ -152,6 +152,9 @@ def _load_config() -> Dict[str, Any]:
                     cfg["webhook_url"] = os.getenv("ALERT_WEBHOOK_URL", "")
                     cfg["alerts_enabled"] = bool(cfg["telegram_bot_token"] or cfg["webhook_url"])
                     needs_save = True
+                if "extract_only_mode" not in cfg:
+                    cfg["extract_only_mode"] = os.getenv("EXTRACT_ONLY_MODE", "true").lower() in ("true", "1", "yes")
+                    needs_save = True
 
                 _CONFIG_CACHE = cfg
                 _CONFIG_MTIME = mtime
@@ -192,6 +195,7 @@ def _load_config() -> Dict[str, Any]:
         "telegram_chat_id": os.getenv("TELEGRAM_CHAT_ID", ""),
         "webhook_url": os.getenv("ALERT_WEBHOOK_URL", ""),
         "alerts_enabled": False,
+        "extract_only_mode": os.getenv("EXTRACT_ONLY_MODE", "true").lower() in ("true", "1", "yes"),
         "updated_at": int(time.time())
     }
     _save_config(cfg)
@@ -394,7 +398,8 @@ def get_security_settings() -> Dict[str, Any]:
         "telegram_bot_token": cfg.get("telegram_bot_token", ""),
         "telegram_chat_id": cfg.get("telegram_chat_id", ""),
         "webhook_url": cfg.get("webhook_url", ""),
-        "alerts_enabled": cfg.get("alerts_enabled", False)
+        "alerts_enabled": cfg.get("alerts_enabled", False),
+        "extract_only_mode": cfg.get("extract_only_mode", True)
     }
 
 
@@ -448,9 +453,10 @@ def update_security_preferences(
     telegram_bot_token: Optional[str] = None,
     telegram_chat_id: Optional[str] = None,
     webhook_url: Optional[str] = None,
-    alerts_enabled: Optional[bool] = None
+    alerts_enabled: Optional[bool] = None,
+    extract_only_mode: Optional[bool] = None
 ) -> Dict[str, Any]:
-    """تحديث خيارات الأمان ووضع الفحص الصارم ومفتاح الـ API والتنبيهات"""
+    """تحديث خيارات الأمان ووضع الفحص الصارم ومفتاح الـ API والتنبيهات ووضع الاستخراج فقط"""
     cfg = _load_config()
     cfg["strict_mode"] = bool(strict_mode)
 
@@ -479,9 +485,35 @@ def update_security_preferences(
         cfg["webhook_url"] = webhook_url.strip()
     if alerts_enabled is not None:
         cfg["alerts_enabled"] = bool(alerts_enabled)
+    if extract_only_mode is not None:
+        cfg["extract_only_mode"] = bool(extract_only_mode)
 
     _save_config(cfg)
     return get_security_settings()
+
+
+def sign_stream_token(payload: str, ttl_seconds: int = 21600) -> Tuple[int, str]:
+    """توليد توقيع HMAC-SHA256 مؤقت لروابط البث لمنع استغلال باندويدث السيرفر من خارج المنصة."""
+    exp = int(time.time()) + ttl_seconds
+    secret = (_load_config().get("api_key") or "ytdlp_stream_secret").encode("utf-8")
+    msg = f"{payload}|{exp}".encode("utf-8")
+    sig = hmac.new(secret, msg, hashlib.sha256).hexdigest()[:32]
+    return exp, sig
+
+
+def verify_stream_token(payload: str, exp: Optional[int], sig: Optional[str]) -> bool:
+    """التحقق من صلاحية توقيع HMAC-SHA256 المؤقت لروابط البث."""
+    if not exp or not sig:
+        return False
+    try:
+        if int(exp) < int(time.time()):
+            return False
+    except (ValueError, TypeError):
+        return False
+    secret = (_load_config().get("api_key") or "ytdlp_stream_secret").encode("utf-8")
+    msg = f"{payload}|{int(exp)}".encode("utf-8")
+    expected = hmac.new(secret, msg, hashlib.sha256).hexdigest()[:32]
+    return hmac.compare_digest(expected, sig.strip())
 
 
 # ===================== WORKER POOL MANAGEMENT =====================

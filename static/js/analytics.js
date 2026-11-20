@@ -569,11 +569,12 @@ async function handleClearAllStatsConfirm() {
 function startAnalyticsAutoRefresh() {
     if (analyticsAutoRefreshTimer) clearInterval(analyticsAutoRefreshTimer);
     analyticsAutoRefreshTimer = setInterval(() => {
+        if (document.hidden) return;
         const activeTab = document.querySelector('.tab-panel.active');
         if (activeTab && activeTab.id === 'tab-analytics') {
             loadAnalyticsData(true);
         }
-    }, 8000);
+    }, 10000);
 }
 
 function stopAnalyticsAutoRefresh() {
@@ -625,6 +626,3 @@ window.setAnalyticsChartMode = setAnalyticsChartMode;
 window.switchAnalyticsChartMode = switchAnalyticsChartMode;
 window.startAnalyticsAutoRefresh = startAnalyticsAutoRefresh;
 window.stopAnalyticsAutoRefresh = stopAnalyticsAutoRefresh;
-
-// بدء التحديث التلقائي
-startAnalyticsAutoRefresh();

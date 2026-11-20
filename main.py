@@ -31,8 +31,9 @@ def get_real_client_ip(request: Request) -> str:
 
 
 limiter = Limiter(key_func=get_real_client_ip)
-extraction_cache = TTLCache(maxsize=500, ttl=3600)  # 1 hour cache
+extraction_cache = TTLCache(maxsize=1000, ttl=7200)  # 2 hours cache (YouTube URLs live ~6h)
 _EXTRACTION_LOCKS: dict[str, asyncio.Lock] = {}
+_EXTRACTION_SEMAPHORE = asyncio.Semaphore(int(os.getenv("MAX_CONCURRENT_EXTRACTIONS", "6")))
 
 from log_manager import get_recent_logs, clear_logs, setup_logging_capture
 from youtube_service import extract_youtube_info, get_cookie_file_path, test_cookie_health_live, check_ipv6_support
@@ -82,7 +83,8 @@ from security_manager import (
     remove_worker_url,
     clear_all_worker_urls,
     get_all_worker_urls,
-    send_system_alert
+    send_system_alert,
+    verify_stream_token
 )
 from google_auth_service import (
     start_google_login_session,
@@ -106,6 +108,21 @@ from stats_manager import (
     record_extraction,
     get_extraction_summary_metrics,
     clear_extraction_stats
+)
+from server_manager import (
+    get_server_overview,
+    check_domain_dns,
+    configure_server_domain,
+    remove_server_domain,
+    issue_ssl_certificate,
+    renew_ssl_certificates,
+    generate_nginx_config,
+    load_server_config,
+    run_nginx_action,
+    run_firewall_action,
+    run_systemd_action,
+    install_server_prerequisites,
+    get_configured_public_base_url,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -256,6 +273,7 @@ class SecuritySettingsUpdateRequest(BaseModel):
     telegram_chat_id: Optional[str] = Field(None, description="معرف محادثة تيليجرام (Chat ID)")
     webhook_url: Optional[str] = Field(None, description="رابط Webhook خارجي للتنبيهات")
     alerts_enabled: Optional[bool] = Field(None, description="تفعيل نظام التنبيهات التلقائية")
+    extract_only_mode: Optional[bool] = Field(None, description="وضع الاستخراج فقط (تعطيل البث عبر السيرفر لتوفير الباندويدث)")
 
 
 
@@ -282,6 +300,11 @@ def root_endpoint(request: Request):
             "POST /api/system/cache/clear": "مسح ذاكرة الكاش المؤقتة TTLCache فورياً",
             "POST /api/system/services/restart": "إعادة تشغيل وتهيئة كافة الخدمات الخلفية دون انقطاع الخادم",
             "POST /api/system/server/restart": "إعادة تشغيل خادم السيرفر بالكامل (Server Process Restart)",
+            "GET /api/server/status": "فحص حالة سيرفر Ubuntu والدومين و Nginx وشهادة SSL والجدار الناري",
+            "POST /api/server/dns/check": "فحص توجيه سجلات DNS للدومين ومطابقتها مع IP السيرفر",
+            "POST /api/server/domain/configure": "ربط الدومين وتوليد وتفعيل إعداد Nginx Reverse Proxy",
+            "POST /api/server/ssl/issue": "إصدار شهادة SSL مجانية عبر Let's Encrypt وتفعيل HTTPS تلقائياً",
+            "POST /api/server/ssl/renew": "فحص وتجديد شهادات SSL عبر Certbot",
             "GET /api/cookies/status": "فحص حالة وصلاحية الكوكيز المسجلة",
             "GET /api/cookies/pool": "عرض قائمة حسابات الكوكيز المتعددة (Multi-Account Cookie Pool)",
             "POST /api/cookies/update": "تحديث الكوكيز بأي صيغة (JSON أو Netscape)",
@@ -388,7 +411,8 @@ def update_sec_settings(payload: SecuritySettingsUpdateRequest, request: Request
         telegram_bot_token=payload.telegram_bot_token,
         telegram_chat_id=payload.telegram_chat_id,
         webhook_url=payload.webhook_url,
-        alerts_enabled=payload.alerts_enabled
+        alerts_enabled=payload.alerts_enabled,
+        extract_only_mode=payload.extract_only_mode
     )
     return {"success": True, "settings": res}
 
@@ -684,6 +708,177 @@ async def restart_server_endpoint(request: Request, admin: bool = Depends(requir
         "message": "جاري إعادة تشغيل السيرفر بالكامل الآن... سيتم استعادة الاتصال تلقائياً خلال لحظات.",
         "countdown_seconds": 3
     }
+
+
+# ===================== UBUNTU SERVER, DOMAIN & SSL MANAGEMENT =====================
+
+class ServerDomainConfigRequest(BaseModel):
+    domain: str = Field(..., description="اسم الدومين (مثال: api.myacademy.com)")
+    email: Optional[str] = Field("", description="البريد الإلكتروني لإشعارات Let's Encrypt")
+    include_www: bool = Field(False, description="تضمين النطاق الفرعي www")
+    force_https: bool = Field(True, description="تحويل جميع طلبات HTTP إلى HTTPS تلقائياً")
+    enable_hsts: bool = Field(False, description="تفعيل ترويسة الأمان HSTS")
+    block_direct_ip: bool = Field(False, description="منع الوصول المباشر عبر IP السيرفر")
+    auto_whitelist_domain: bool = Field(True, description="إضافة الدومين تلقائياً للدومينات المصرح لها")
+
+
+class ServerSslIssueRequest(BaseModel):
+    domain: Optional[str] = Field(None, description="اسم الدومين المراد إصدار شهادة SSL له")
+    email: Optional[str] = Field(None, description="البريد الإلكتروني لشهادة Let's Encrypt")
+    include_www: Optional[bool] = Field(None, description="تضمين www في الشهادة")
+    force_https: Optional[bool] = Field(None, description="إجبار التحويل إلى HTTPS")
+    enable_hsts: Optional[bool] = Field(None, description="تفعيل HSTS")
+    block_direct_ip: Optional[bool] = Field(None, description="منع الوصول عبر الـ IP المباشر")
+    staging: bool = Field(False, description="وضع الاختبار (Let's Encrypt Staging)")
+
+
+class ServerSslRenewRequest(BaseModel):
+    force: bool = Field(False, description="إجبار التجديد الفوري")
+
+
+class ServerActionRequest(BaseModel):
+    action: str = Field(..., description="اسم الإجراء المطلوب تنفيذه")
+
+
+@app.get("/api/server/status", tags=["Server, Domain & SSL"])
+async def server_status_endpoint(
+    request: Request,
+    refresh_ip: bool = Query(False, description="تحديث عنوان IP العام فوراً"),
+    admin: bool = Depends(require_admin),
+):
+    """الحصول على تقرير شامل عن سيرفر Ubuntu، الـ IP العام، الدومين، Nginx، SSL، UFW، و Systemd."""
+    return await asyncio.to_thread(get_server_overview, refresh_ip)
+
+
+@app.post("/api/server/dns/check", tags=["Server, Domain & SSL"])
+async def server_dns_check_endpoint(
+    payload: DomainRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """فحص توجيه سجلات DNS للدومين (A & AAAA) ومطابقتها مع عنوان IP السيرفر قبل إصدار شهادة SSL."""
+    return await asyncio.to_thread(check_domain_dns, payload.domain)
+
+
+@app.post("/api/server/domain/configure", tags=["Server, Domain & SSL"])
+async def server_configure_domain_endpoint(
+    payload: ServerDomainConfigRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """ربط دومين مخصص بالسيرفر بدلاً من الـ IP وتوليد وتفعيل إعدادات Nginx Reverse Proxy."""
+    return await asyncio.to_thread(
+        configure_server_domain,
+        domain=payload.domain,
+        email=payload.email,
+        include_www=payload.include_www,
+        force_https=payload.force_https,
+        enable_hsts=payload.enable_hsts,
+        block_direct_ip=payload.block_direct_ip,
+        auto_whitelist_domain=payload.auto_whitelist_domain,
+    )
+
+
+@app.post("/api/server/domain/remove", tags=["Server, Domain & SSL"])
+async def server_remove_domain_endpoint(
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """إلغاء ربط الدومين والعودة للعمل عبر عنوان IP السيرفر."""
+    return await asyncio.to_thread(remove_server_domain)
+
+
+@app.post("/api/server/ssl/issue", tags=["Server, Domain & SSL"])
+async def server_issue_ssl_endpoint(
+    payload: ServerSslIssueRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """إصدار شهادة SSL مجانية عبر Let's Encrypt (Certbot) وتفعيل HTTPS + HTTP/2 والتجديد التلقائي."""
+    return await asyncio.to_thread(
+        issue_ssl_certificate,
+        domain=payload.domain,
+        email=payload.email,
+        include_www=payload.include_www,
+        force_https=payload.force_https,
+        enable_hsts=payload.enable_hsts,
+        block_direct_ip=payload.block_direct_ip,
+        staging=payload.staging,
+    )
+
+
+@app.post("/api/server/ssl/renew", tags=["Server, Domain & SSL"])
+async def server_renew_ssl_endpoint(
+    request: Request,
+    payload: Optional[ServerSslRenewRequest] = None,
+    admin: bool = Depends(require_admin),
+):
+    """فحص وتجديد شهادات SSL المثبتة عبر Certbot وإعادة تحميل Nginx."""
+    force_val = bool(payload.force) if payload else False
+    return await asyncio.to_thread(renew_ssl_certificates, force=force_val)
+
+
+@app.get("/api/server/nginx/preview", tags=["Server, Domain & SSL"])
+async def server_nginx_preview_endpoint(
+    request: Request,
+    domain: Optional[str] = Query(None, description="دومين اختياري للمعاينة"),
+    include_www: Optional[bool] = Query(None),
+    ssl_enabled: Optional[bool] = Query(None),
+    force_https: Optional[bool] = Query(None),
+    enable_hsts: Optional[bool] = Query(None),
+    block_direct_ip: Optional[bool] = Query(None),
+    admin: bool = Depends(require_admin),
+):
+    """معاينة ملف إعداد Nginx Reverse Proxy المولّد للسيرفر."""
+    cfg = load_server_config()
+    conf = generate_nginx_config(
+        domain=domain if domain is not None else cfg.get("domain", ""),
+        include_www=cfg.get("include_www", False) if include_www is None else include_www,
+        ssl_enabled=cfg.get("ssl_enabled", False) if ssl_enabled is None else ssl_enabled,
+        force_https=cfg.get("force_https", True) if force_https is None else force_https,
+        enable_hsts=cfg.get("enable_hsts", False) if enable_hsts is None else enable_hsts,
+        block_direct_ip=cfg.get("block_direct_ip", False) if block_direct_ip is None else block_direct_ip,
+    )
+    return {"success": True, "config": conf}
+
+
+@app.post("/api/server/nginx/action", tags=["Server, Domain & SSL"])
+async def server_nginx_action_endpoint(
+    payload: ServerActionRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """تنفيذ إجراء مباشر على Nginx (test / reload / restart / logs)."""
+    return await asyncio.to_thread(run_nginx_action, payload.action)
+
+
+@app.post("/api/server/firewall/action", tags=["Server, Domain & SSL"])
+async def server_firewall_action_endpoint(
+    payload: ServerActionRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """إدارة الجدار الناري UFW (status / setup_recommended / close_direct_port / open_direct_port)."""
+    return await asyncio.to_thread(run_firewall_action, payload.action)
+
+
+@app.post("/api/server/service/action", tags=["Server, Domain & SSL"])
+async def server_service_action_endpoint(
+    payload: ServerActionRequest,
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """فحص حالة أو سجلات خدمة systemd للتطبيق (status / logs)."""
+    return await asyncio.to_thread(run_systemd_action, payload.action)
+
+
+@app.post("/api/server/prerequisites/install", tags=["Server, Domain & SSL"])
+async def server_install_prereqs_endpoint(
+    request: Request,
+    admin: bool = Depends(require_admin),
+):
+    """تثبيت Nginx و Certbot و UFW تلقائياً على سيرفر Ubuntu إذا لم تكن مثبتة."""
+    return await asyncio.to_thread(install_server_prerequisites)
 
 
 # ===================== COOKIES MANAGEMENT ENDPOINTS =====================
@@ -1007,6 +1202,10 @@ def get_server_base_url(request: Optional[Request] = None) -> str:
     if railway_domain:
         return f"https://{railway_domain}".rstrip("/")
 
+    configured_domain_url = get_configured_public_base_url()
+    if configured_domain_url:
+        return configured_domain_url.rstrip("/")
+
     if request:
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
@@ -1050,9 +1249,14 @@ def _enrich_extraction_response(
     """
     data = copy.deepcopy(raw_data)
     data["cached"] = is_cached
-    data["worker_pool"] = get_all_worker_urls()
+    workers = get_all_worker_urls()
+    data["worker_pool"] = workers
 
-    proxy_base = get_public_base_url(request)
+    extract_only = get_security_settings().get("extract_only_mode", True)
+    data["extract_only_mode"] = extract_only
+
+    has_workers = len(workers) > 0
+    proxy_base = random.choice(workers) if has_workers else get_server_base_url(request)
     server_base = get_server_base_url(request)
 
     streams_obj = data.get("streams", {})
@@ -1071,20 +1275,24 @@ def _enrich_extraction_response(
                 continue
 
             fmt["direct_url"] = raw_url
-            filesize = fmt.get("filesize")
+            filesize = fmt.get("filesize") or fmt.get("filesize_bytes")
             ext = fmt.get("ext") or ("m4a" if cat_name == "audio_only" else "mp4")
             is_video = cat_name != "audio_only"
 
-            p_url = build_proxy_url(proxy_base, raw_url, filesize_bytes=filesize, ext=ext, is_video=is_video)
-            fmt["proxy_url"] = p_url
-
-            if proxy_streams:
-                fmt["url"] = p_url
-            else:
+            if extract_only and not has_workers:
+                # وضع الاستخراج فقط بدون Cloudflare Workers: إرجاع الرابط المباشر فقط لتوفير 100% من باندويدث السيرفر
                 fmt["url"] = raw_url
+                fmt.pop("proxy_url", None)
+                fmt.pop("muxed_url", None)
+            else:
+                p_url = build_proxy_url(proxy_base, raw_url, filesize_bytes=filesize, ext=ext, is_video=is_video)
+                fmt["proxy_url"] = p_url
+                fmt["url"] = p_url if proxy_streams else raw_url
 
-            if cat_name == "video_only" and best_audio_raw_url:
-                fmt["muxed_url"] = build_mux_proxy_url(server_base, raw_url, best_audio_raw_url)
+                if not extract_only and cat_name == "video_only" and best_audio_raw_url:
+                    fmt["muxed_url"] = build_mux_proxy_url(server_base, raw_url, best_audio_raw_url)
+                else:
+                    fmt.pop("muxed_url", None)
 
     return data
 
@@ -1151,7 +1359,8 @@ async def handle_extraction(url: str, request: Optional[Request] = None, proxy_s
 
         try:
             logger.info(f"Received extraction request for URL: {url} (proxy_streams={proxy_streams})")
-            raw_data = await asyncio.to_thread(extract_youtube_info, url)
+            async with _EXTRACTION_SEMAPHORE:
+                raw_data = await asyncio.to_thread(extract_youtube_info, url)
 
             # حفظ الروابط الأصلية في direct_url داخل الكاش
             streams_obj = raw_data.get("streams", {})
@@ -1275,22 +1484,34 @@ def options_stream():
 
 @app.get("/api/stream", tags=["Streaming Proxy"])
 @app.head("/api/stream", tags=["Streaming Proxy"])
+@limiter.limit("60/minute")
 async def stream_media(
     request: Request,
     url: str = Query(..., description="رابط googlevideo المباشر المراد بثه بتقطيع ذكي لتجاوز خنق السرعة"),
     size: Optional[int] = Query(None, description="إجمالي حجم الملف بالبايت إن توفر مسبقاً"),
-    mime: Optional[str] = Query(None, description="نوع الميديا اختياري (مثل video/mp4 أو audio/mp4)")
+    mime: Optional[str] = Query(None, description="نوع الميديا اختياري (مثل video/mp4 أو audio/mp4)"),
+    exp: Optional[int] = Query(None, description="وقت انتهاء صلاحية التوقيع الأمني"),
+    sig: Optional[str] = Query(None, description="التوقيع الأمني HMAC للرابط")
 ):
     """
     بث الفيديو أو الصوت عبر تقنية Bounded Range Chunks (10MB):
-    - يتجاوز خنق السرعة (Throttling) الذي يفرضه يوتيوب على المتصفحات (~32KB/s).
-    - يدعم الـ Seeking الفوري بدون إعادة تحميل الملف بالكامل.
-    - يدعم استجابات HTTP 206 Partial Content القياسية.
-    - محمي ضد ثغرات SSRF (يقبل نطاقات googlevideo.com المعتمدة فقط).
+    - يتوقف تلقائياً عند تفعيل وضع الاستخراج فقط (extract_only_mode) لتوفير 100% من باندويدث السيرفر.
+    - محمي بتوقيع HMAC مؤقت وضد ثغرات SSRF عند التفعيل.
     """
+    if get_security_settings().get("extract_only_mode", True):
+        raise HTTPException(
+            status_code=403,
+            detail="البث عبر السيرفر معطّل (وضع الاستخراج فقط مفعّل لتوفير الباندويدث). استخدم الروابط المباشرة أو Cloudflare Workers أو عطّل الخيار من لوحة التحكم."
+        )
+
     url = url.strip()
     if not validate_stream_url(url):
         raise HTTPException(status_code=403, detail="رابط البث مرفوض أمنياً: يُسمح فقط بنطاقات googlevideo.com الرسمية.")
+
+    token = get_auth_token_from_request(request)
+    is_admin = validate_session_token(token)
+    if not is_admin and not verify_stream_token(url, exp, sig):
+        raise HTTPException(status_code=403, detail="رابط البث غير موقّع أو انتهت صلاحيته. يرجى إعادة استخراج الرابط عبر /api/extract.")
 
     try:
         total_size, content_type = await get_stream_metadata(url, hint_size=size, hint_mime=mime)
@@ -1366,19 +1587,36 @@ async def stream_media(
 
 
 @app.get("/api/stream/mux", tags=["Streaming Proxy"])
+@limiter.limit("30/minute")
 async def stream_muxed_media(
+    request: Request,
     video_url: str = Query(..., description="رابط الفيديو المباشر الخالي من الصوت (1080p/2K/4K)"),
-    audio_url: str = Query(..., description="رابط الصوت المباشر المراد دمجه لحظياً")
+    audio_url: str = Query(..., description="رابط الصوت المباشر المراد دمجه لحظياً"),
+    exp: Optional[int] = Query(None, description="وقت انتهاء صلاحية التوقيع الأمني"),
+    sig: Optional[str] = Query(None, description="التوقيع الأمني HMAC للرابط")
 ):
     """
-    دمج تدفق الفيديو الصامت (1080p/2K/4K) مع تدفق الصوت لحظياً (On-the-fly FFmpeg Muxing)
-    وبثه كملف MP4 موحد دون تخزين مؤقت على القرص (`-c copy -movflags frag_keyframe+empty_moov`).
+    دمج تدفق الفيديو الصامت (1080p/2K/4K) مع تدفق الصوت لحظياً (On-the-fly FFmpeg Muxing).
+    يتوقف تلقائياً عند تفعيل وضع الاستخراج فقط (extract_only_mode) لتوفير الـ CPU والباندويدث.
     """
-    if not validate_stream_url(video_url):
+    if get_security_settings().get("extract_only_mode", True):
+        raise HTTPException(
+            status_code=403,
+            detail="دمج وبث FFmpeg عبر السيرفر معطّل (وضع الاستخراج فقط مفعّل لتوفير الباندويدث والمعالج)."
+        )
+
+    v_clean = video_url.strip()
+    a_clean = audio_url.strip()
+    if not validate_stream_url(v_clean):
         raise HTTPException(status_code=403, detail="رابط الفيديو غير صالح أمنياً: يُسمح فقط بنطاقات googlevideo.com الرسمية.")
 
-    if not validate_stream_url(audio_url):
+    if not validate_stream_url(a_clean):
         raise HTTPException(status_code=403, detail="رابط الصوت غير صالح أمنياً: يُسمح فقط بنطاقات googlevideo.com الرسمية.")
+
+    token = get_auth_token_from_request(request)
+    is_admin = validate_session_token(token)
+    if not is_admin and not verify_stream_token(f"{v_clean}|{a_clean}", exp, sig):
+        raise HTTPException(status_code=403, detail="رابط الدمج غير موقّع أو انتهت صلاحيته. يرجى إعادة استخراج الرابط عبر /api/extract.")
 
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=503, detail="أداة FFmpeg غير مثبتة على الخادم حالياً لدمج البث.")

@@ -49,6 +49,8 @@ function switchNavTab(tabId, tabTitle, navBtn) {
         if (window.loadOverview) loadOverview();
     } else if (tabId === 'tab-security') {
         if (window.loadSecuritySettings) loadSecuritySettings();
+    } else if (tabId === 'tab-server') {
+        if (window.loadServerStatus) loadServerStatus(false, true);
     } else if (tabId === 'tab-cookies') {
         if (window.loadCookieStatus) loadCookieStatus();
         if (window.loadGoogleAuthStatus) loadGoogleAuthStatus();
@@ -75,6 +77,7 @@ function initDashboardData() {
     if (window.loadOverview) loadOverview();
     if (window.loadAnalyticsData) loadAnalyticsData();
     if (window.loadSecuritySettings) loadSecuritySettings();
+    if (window.loadServerStatus) loadServerStatus(false, true);
     if (window.loadCookieStatus) loadCookieStatus();
     if (window.startTelemetryPolling) startTelemetryPolling();
     if (window.startLogsPolling) startLogsPolling();

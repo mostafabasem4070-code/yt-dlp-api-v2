@@ -152,8 +152,12 @@ function toggleResourceAutoRefresh(enabled) {
     }
     if (enabled) {
         resourceTimer = setInterval(() => {
-            fetchServerResources(false);
-        }, 4000);
+            if (document.hidden) return;
+            const activeTab = document.querySelector('.tab-panel.active');
+            if (activeTab && (activeTab.id === 'tab-resources' || activeTab.id === 'tab-overview')) {
+                fetchServerResources(false);
+            }
+        }, 5000);
         showToast('تم تفعيل التحديث التلقائي للموارد.');
     } else {
         showToast('تم إيقاف التحديث التلقائي مؤقتاً.');
@@ -164,11 +168,13 @@ function startTelemetryPolling() {
     fetchServerResources(false);
     if (resourceTimer) clearInterval(resourceTimer);
     resourceTimer = setInterval(() => {
+        if (document.hidden) return;
         const chk = document.getElementById('autoRefreshResources');
-        if (!chk || chk.checked) {
+        const activeTab = document.querySelector('.tab-panel.active');
+        if ((!chk || chk.checked) && activeTab && (activeTab.id === 'tab-resources' || activeTab.id === 'tab-overview')) {
             fetchServerResources(false);
         }
-    }, 4000);
+    }, 5000);
 }
 
 function stopTelemetryPolling() {

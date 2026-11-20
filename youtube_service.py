@@ -275,6 +275,29 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
                 pass
 
 
+_UNRECOVERABLE_VIDEO_ERRORS = (
+    "video unavailable",
+    "private video",
+    "this video is private",
+    "this video has been removed",
+    "video has been removed",
+    "account associated with this video has been terminated",
+    "is not a valid url",
+    "unsupported url",
+    "incomplete youtube id",
+    "this live event will begin",
+    "premieres in",
+)
+
+
+def _is_unrecoverable_video_error(err: Exception) -> bool:
+    """اكتشاف الأخطاء الدائمة في الفيديو نفسه (محذوف/خاص/رابط خاطئ) لتفادي استنزاف المعالج في 5 محاولات لا طائل منها."""
+    msg = str(err).lower()
+    if any(k in msg for k in ("sign in", "bot", "cookies", "reloaded", "age")):
+        return False
+    return any(marker in msg for marker in _UNRECOVERABLE_VIDEO_ERRORS)
+
+
 def extract_youtube_info(url: str) -> Dict[str, Any]:
     """
     استخراج تفاصيل الفيديو والروابط المباشرة المؤقتة مع آلية متطورة متعددة المراحل
@@ -297,6 +320,8 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
         except Exception as e:
             last_error = e
             logger.warning(f"Strategy 1A (Cookies Standard) failed: {e}")
+            if _is_unrecoverable_video_error(e):
+                raise e
 
         if not info:
             try:
@@ -310,6 +335,8 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
             except Exception as e:
                 last_error = e
                 logger.warning(f"Strategy 1B (Cookies Multi-Client) failed: {e}")
+                if _is_unrecoverable_video_error(e):
+                    raise e
 
     # مرحلة 2: تجربة مشغل tv_downgraded و web_creator بدون كوكيز
     if not info:
@@ -320,6 +347,8 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
         except Exception as e:
             last_error = e
             logger.warning(f"Strategy 2 (TV Downgraded) failed: {e}")
+            if _is_unrecoverable_video_error(e):
+                raise e
 
     # مرحلة 3: تجربة مشغلات الهاتف والواقع الافتراضي android_vr و ios بدون كوكيز
     if not info:
@@ -330,6 +359,8 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
         except Exception as e:
             last_error = e
             logger.warning(f"Strategy 3 (Android VR) failed: {e}")
+            if _is_unrecoverable_video_error(e):
+                raise e
 
     # مرحلة 4: تجربة مشغل web_embedded و mweb بدون كوكيز
     if not info:
@@ -340,6 +371,8 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
         except Exception as e:
             last_error = e
             logger.warning(f"Strategy 4 (Web Embedded) failed: {e}")
+            if _is_unrecoverable_video_error(e):
+                raise e
 
     # مرحلة 5: المحاولة كزائر افتراضي (Pure Guest fallback)
     if not info:
