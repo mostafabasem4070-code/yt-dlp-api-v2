@@ -30,14 +30,15 @@ memory_handler = InMemoryLogHandler()
 memory_handler.setLevel(logging.INFO)
 
 def setup_logging_capture():
-    """ربط مستمع السجلات بجميع المحركات والخوادم لضمان ظهور كافة العمليات في اللوحة"""
+    """ربط مستمع السجلات بجميع المحركات والخوادم دون تكرار الرسائل في الذاكرة."""
     root_logger = logging.getLogger()
     if memory_handler not in root_logger.handlers:
         root_logger.addHandler(memory_handler)
     root_logger.setLevel(logging.INFO)
 
-    # التقاط سجلات Uvicorn و FastAPI ومحركات النظام الفرعية
-    loggers_to_attach = [
+    # ضبط مستوى اللوجرز الفرعية مع الاعتماد على التمرير للـ root لتفادي التكرار،
+    # وإضافة الـ handler مباشرة فقط للوجرز التي تعطّل propagate (مثل uvicorn)
+    loggers_to_configure = [
         "uvicorn",
         "uvicorn.access",
         "uvicorn.error",
@@ -48,19 +49,24 @@ def setup_logging_capture():
         "security_manager",
         "cookie_manager",
         "health_monitor",
-        "updater_service"
+        "updater_service",
+        "server_manager",
+        "yt-dlp",
     ]
-    for name in loggers_to_attach:
+    for name in loggers_to_configure:
         l = logging.getLogger(name)
-        if memory_handler not in l.handlers:
-            l.addHandler(memory_handler)
         l.setLevel(logging.INFO)
+        if not l.propagate and memory_handler not in l.handlers:
+            l.addHandler(memory_handler)
 
 # تفعيل الربط فوراً عند الاستيراد
 setup_logging_capture()
 
+_ytdlp_std_logger = logging.getLogger("yt-dlp")
+
+
 class YtDlpLogger:
-    """مستمع خاص لسجلات yt-dlp لتسجيل كل ما يحدث في الفحص الداخلي"""
+    """مستمع خاص لسجلات yt-dlp لتسجيل كل ما يحدث في الفحص الداخلي دون تكرار."""
     def debug(self, msg: str):
         if not msg.startswith('[debug]'):
             _LOG_BUFFER.append({
@@ -69,34 +75,15 @@ class YtDlpLogger:
                 "logger": "yt-dlp",
                 "message": msg
             })
-            logging.debug(f"[yt-dlp] {msg}")
 
     def info(self, msg: str):
-        _LOG_BUFFER.append({
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "level": "INFO",
-            "logger": "yt-dlp",
-            "message": msg
-        })
-        logging.info(f"[yt-dlp] {msg}")
+        _ytdlp_std_logger.info(msg)
 
     def warning(self, msg: str):
-        _LOG_BUFFER.append({
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "level": "WARNING",
-            "logger": "yt-dlp",
-            "message": msg
-        })
-        logging.warning(f"[yt-dlp] {msg}")
+        _ytdlp_std_logger.warning(msg)
 
     def error(self, msg: str):
-        _LOG_BUFFER.append({
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "level": "ERROR",
-            "logger": "yt-dlp",
-            "message": msg
-        })
-        logging.error(f"[yt-dlp] {msg}")
+        _ytdlp_std_logger.error(msg)
 
 def get_recent_logs(limit: int = 150, level: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
     """الحصول على السجلات الأخيرة مع خيارات الفلترة المتقدمة"""

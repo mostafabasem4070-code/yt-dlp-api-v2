@@ -352,21 +352,38 @@ def check_streaming_service_health() -> Dict[str, Any]:
     """فحص محرك بث وتجزئة المقاطع (Chunked Range Streaming Engine)."""
     try:
         from stream_service import _METADATA_CACHE, DEFAULT_CHUNK_SIZE
+        extract_only = get_security_settings().get("extract_only_mode", True)
         cached_items = len(_METADATA_CACHE)
         chunk_mb = round(DEFAULT_CHUNK_SIZE / (1024 * 1024), 1)
+        if extract_only:
+            return {
+                "key": "streaming_engine",
+                "name": "Chunked Range & Mux Engine (محرك البث والدمج)",
+                "category": "core",
+                "state": "running",
+                "state_text": "وضع الاستخراج فقط مفعّل (توفير 100% من الباندويدث)",
+                "status": "healthy",
+                "badge": "استخراج فقط ✓",
+                "installed": True,
+                "version": "1.6.0",
+                "chunk_size": f"{chunk_mb} MB",
+                "cached_streams": cached_items,
+                "message": "البث عبر السيرفر معطّل عمداً لتوفير 100% من الباندويدث والمعالج (يمكن تفعيله في أي وقت من تبويب الأمان).",
+                "action_type": None
+            }
         return {
             "key": "streaming_engine",
             "name": "Chunked Range & Mux Engine (محرك البث والدمج)",
             "category": "core",
             "state": "running",
-            "state_text": "يعمل مع Connection Pool وحماية SSRF",
+            "state_text": "يعمل مع Connection Pool وتوقيع HMAC وحماية SSRF",
             "status": "healthy",
             "badge": f"{chunk_mb}MB Chunks",
             "installed": True,
             "version": "1.6.0",
             "chunk_size": f"{chunk_mb} MB",
             "cached_streams": cached_items,
-            "message": f"المحرك نشط ويدعم تقطيع الفيديو لشرائح {chunk_mb}MB والدمج اللحظي (1080p/4K) مع حماية SSRF.",
+            "message": f"المحرك نشط ويدعم تقطيع الفيديو لشرائح {chunk_mb}MB والدمج اللحظي (1080p/4K) مع حماية SSRF وتوقيع HMAC.",
             "action_type": None
         }
     except Exception as e:
@@ -387,6 +404,7 @@ def check_streaming_service_health() -> Dict[str, Any]:
 def check_cloudflare_worker_health() -> Dict[str, Any]:
     """فحص إعدادات وحالة شبكة بروكسي الحافة (Cloudflare Workers) من لوحة التحكم ومتغيرات البيئة."""
     proxies = get_all_worker_urls()
+    extract_only = get_security_settings().get("extract_only_mode", True)
     if proxies:
         return {
             "key": "cloudflare_worker",
@@ -399,6 +417,20 @@ def check_cloudflare_worker_health() -> Dict[str, Any]:
             "installed": True,
             "proxies": proxies,
             "message": f"تم ربط {len(proxies)} خادم حافة كلاود فلير لتوزيع الأحمال وتفريغ استهلاك الباندويث عن السيرفر.",
+            "action_type": "switch_tab_proxies"
+        }
+    elif extract_only:
+        return {
+            "key": "cloudflare_worker",
+            "name": "Cloudflare Edge Workers (بروكسي الحافة العالمي)",
+            "category": "network",
+            "state": "running",
+            "state_text": "اختياري (وضع الاستخراج فقط مفعّل)",
+            "status": "healthy",
+            "badge": "اختياري ✓",
+            "installed": False,
+            "proxies": [],
+            "message": "السيرفر يعمل بوضع الاستخراج فقط ويُرجع روابط يوتيوب المباشرة بدون استهلاك أي باندويدث بث.",
             "action_type": "switch_tab_proxies"
         }
     else:

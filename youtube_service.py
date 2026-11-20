@@ -16,7 +16,8 @@ from cookie_manager import (
     analyze_cookies_health,
     read_active_cookies,
     get_rotated_cookie_content,
-    report_cookie_usage
+    report_cookie_usage,
+    persist_rotated_cookie_content
 )
 from security_manager import get_security_settings, send_system_alert, get_writable_data_dir
 
@@ -163,7 +164,6 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
         'noplaylist': True,
         'logger': YtDlpLogger(),
         'http_headers': {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
             'Accept-Language': 'en-US,en;q=0.9',
         },
         'format_sort': ['lang:orig', 'lang', 'quality', 'res', 'fps'],
@@ -242,9 +242,19 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
             info = ydl.extract_info(url, download=False)
             if not info:
                 raise ValueError("No video data returned by yt-dlp.")
-            if pool_entry_id:
-                report_cookie_usage(pool_entry_id, success=True)
-            return info
+
+        # بعد خروج with yt_dlp.YoutubeDL يتم حفظ الكوكيز المدوّرة في runtime_cookie تلقائياً
+        if pool_entry_id:
+            report_cookie_usage(pool_entry_id, success=True)
+        if runtime_cookie and os.path.exists(runtime_cookie):
+            try:
+                with open(runtime_cookie, "r", encoding="utf-8", errors="ignore") as rf:
+                    updated_cookie_text = rf.read()
+                if updated_cookie_text and updated_cookie_text != cookie_content:
+                    persist_rotated_cookie_content(pool_entry_id, updated_cookie_text)
+            except Exception:
+                pass
+        return info
     except Exception as e:
         err_msg = str(e)
         err_lower = err_msg.lower()

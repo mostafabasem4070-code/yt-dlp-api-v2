@@ -61,47 +61,9 @@ EPHEMERAL_COOKIES = {
 
 def _ensure_youtube_domain_cookies(cookies: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
-    ضمان نسخ كوكيز المصادقة والجلسة الأساسية الموجودة على .google.com إلى نطاق .youtube.com
-    إذا لم تكن موجودة عليه، لأن yt-dlp يتطلب وجودها تحت .youtube.com لتوليد ترويسة SAPISIDHASH.
+    الحفاظ على سلامة نطاقات الكوكيز الأصلية دون تزوير أو نسخ كوكيز .google.com (مثل PSIDTS/SIDCC)
+    فوق .youtube.com، لأن كوكيز الأمان الدوارة مرتبطة بنطاقها الأصلي ونسخها يبطل جلسة يوتيوب فوراً.
     """
-    if not cookies:
-        return cookies
-
-    yt_names = {
-        c.get("name", "")
-        for c in cookies
-        if "youtube.com" in str(c.get("domain", "")).lower() and c.get("value")
-    }
-    shared_auth_names = set(CRITICAL_AUTH_COOKIES) | set(IMPORTANT_SESSION_COOKIES) | {"SOCS"}
-    mirrored = set()
-    extra_cookies = []
-
-    for c in cookies:
-        name = c.get("name", "")
-        domain = str(c.get("domain", "")).lower()
-        val = c.get("value", "")
-        if (
-            name in shared_auth_names
-            and name not in yt_names
-            and name not in mirrored
-            and "google." in domain
-            and val
-        ):
-            mirrored.add(name)
-            extra_cookies.append({
-                "domain": ".youtube.com",
-                "flag": True,
-                "path": "/",
-                "secure": c.get("secure", True),
-                "expiration": c.get("expiration", 0),
-                "name": name,
-                "value": val,
-                "http_only": c.get("http_only", False),
-            })
-
-    if extra_cookies:
-        cookies = list(cookies) + extra_cookies
-
     return cookies
 
 
@@ -737,6 +699,40 @@ def get_rotated_cookie_content() -> Tuple[Optional[str], Optional[str]]:
         except Exception:
             pass
     return None, None
+
+
+def persist_rotated_cookie_content(pool_id: Optional[str], updated_netscape: str) -> bool:
+    """
+    حفظ الكوكيز المحدّثة التي أعاد yt-dlp كتابتها في ملف cookiefile بعد تدوير يوتيوب
+    لمفاتيح __Secure-1PSIDTS / __Secure-3PSIDTS / SIDCC، حتى لا تنتهي الجلسة بعد أول استخدام!
+    """
+    if not updated_netscape or len(updated_netscape.strip()) < 30:
+        return False
+    try:
+        cookies, _ = parse_raw_cookie_input(updated_netscape)
+        health = analyze_cookies_health(cookies)
+        if not cookies or not health.get("has_auth", False) or health.get("is_expired", False):
+            return False
+
+        clean_ns = convert_cookies_to_netscape(cookies)
+
+        if pool_id:
+            pool = _load_cookie_pool_raw()
+            target = next((item for item in pool if item.get("id") == pool_id), None)
+            if target and target.get("netscape_content") != clean_ns:
+                target["netscape_content"] = clean_ns
+                target["cookies_count"] = len(cookies)
+                target["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                _save_cookie_pool_raw(pool)
+
+        target_path = COOKIES_FILE or DEFAULT_COOKIES_FILE
+        if target_path:
+            with open(target_path, "w", encoding="utf-8") as f:
+                f.write(clean_ns)
+        return True
+    except Exception as e:
+        logger.debug(f"Could not persist rotated cookies: {e}")
+        return False
 
 
 def report_cookie_usage(pool_id: Optional[str], success: bool, error_msg: str = ""):

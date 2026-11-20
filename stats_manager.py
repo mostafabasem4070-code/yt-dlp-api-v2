@@ -3,6 +3,7 @@ import re
 import time
 import sqlite3
 import logging
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from security_manager import get_writable_data_dir
@@ -31,19 +32,31 @@ def extract_video_id(url: str) -> Optional[str]:
     return None
 
 
-def get_db_connection() -> sqlite3.Connection:
-    """الحصول على اتصال بقاعدة بيانات SQLite مع تهيئة وضع WAL للسرعة وتعدد العمليات."""
+@contextmanager
+def get_db_connection(set_wal: bool = False):
+    """مدير سياق آمن لاتصال SQLite يضمن الإغلاق الفوري (conn.close) بعد كل عملية لمنع تسرب مقابض الملفات."""
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    return conn
+    try:
+        if set_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        yield conn
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def init_stats_db():
-    """تهيئة جدول الإحصائيات والفهارس في قاعدة البيانات إذا لم تكن موجودة."""
+    """تهيئة جدول الإحصائيات والفهارس ووضع WAL لمرة واحدة عند الإقلاع."""
     try:
-        with get_db_connection() as conn:
+        with get_db_connection(set_wal=True) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS extractions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
