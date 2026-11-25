@@ -99,7 +99,7 @@ def run_ytdlp_upgrade(force: bool = False) -> Dict[str, Any]:
 
     logger.info(f"Initiating yt-dlp upgrade (Current: {current_ver}, Latest: {latest_pypi or 'unknown'})...")
     try:
-        cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--upgrade", "yt-dlp"]
+        cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--upgrade", "yt-dlp[default]"]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
 
         if proc.returncode != 0:

@@ -233,13 +233,7 @@ fi
 DATA_DIR="${INSTALL_DIR}/data"
 CACHE_DIR="${INSTALL_DIR}/.cache"
 PW_BROWSERS_DIR="${INSTALL_DIR}/.ms-playwright"
-mkdir -p "$DATA_DIR" "$CACHE_DIR/yt-dlp/challenge-solver" "/root/.cache/yt-dlp/challenge-solver" "$PW_BROWSERS_DIR"
-
-if [[ -f "${INSTALL_DIR}/challenge_solver_cache.json" ]]; then
-    cp -f "${INSTALL_DIR}/challenge_solver_cache.json" "/root/.cache/yt-dlp/challenge-solver/lib.json"
-    cp -f "${INSTALL_DIR}/challenge_solver_cache.json" "${CACHE_DIR}/yt-dlp/challenge-solver/lib.json"
-    log_success "تم تجهيز كاش فك تحديات يوتيوب (challenge-solver)."
-fi
+mkdir -p "$DATA_DIR" "$CACHE_DIR" "$PW_BROWSERS_DIR"
 
 # 7. Setup Python Virtual Environment & Dependencies + Playwright Chromium
 log_step "[5/9] إنشاء البيئة الافتراضية وتثبيت مكتبات Python و Chromium..."

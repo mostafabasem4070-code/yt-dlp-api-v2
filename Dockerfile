@@ -71,11 +71,6 @@ RUN mkdir -p /ms-playwright \
     && rm -rf /var/lib/apt/lists/* \
     && chmod -R 777 /ms-playwright
 
-# نسخ وتجهيز كاش مكتبة فك التحديات (challenge-solver) لضمان عمل Deno فورياً سواء عملت الحاوية كـ root أو مستخدم عادي
-RUN mkdir -p /root/.cache/yt-dlp/challenge-solver /app/.cache/yt-dlp/challenge-solver
-COPY challenge_solver_cache.json /root/.cache/yt-dlp/challenge-solver/lib.json
-COPY challenge_solver_cache.json /app/.cache/yt-dlp/challenge-solver/lib.json
-
 # نسخ كود المشروع بالكامل وضبط الصلاحيات لدعم بيئات Hostless.cloud / Railway / Docker
 COPY . .
 RUN chmod -R 777 /app

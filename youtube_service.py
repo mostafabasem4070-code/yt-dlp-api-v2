@@ -1,7 +1,6 @@
 import os
 import time
 import math
-import json
 import uuid
 import shutil
 import socket
@@ -23,7 +22,6 @@ from security_manager import get_security_settings, send_system_alert, get_writa
 
 logger = logging.getLogger("youtube_service")
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = get_writable_data_dir()
 DEFAULT_COOKIES_FILE = os.path.join(DATA_DIR, "cookies.txt")
 COOKIES_FILE = os.getenv("COOKIES_FILE", DEFAULT_COOKIES_FILE)
@@ -45,29 +43,6 @@ _IPV6_STATUS_CACHE: Dict[str, Any] = {
     "detail": "Not checked"
 }
 _IPV6_CACHE_TTL = 600.0  # 10 دقائق
-
-
-def _ensure_challenge_solver_cached():
-    """
-    التأكد من تهيئة كاش مكتبة فك التحديات (challenge-solver/lib) محلياً.
-    هذا يضمن أن Deno يحل تحديات n-challenge فوراً دون الحاجة للاتصال بـ GitHub عبر IPv6.
-    """
-    try:
-        bundled_cache = os.path.join(BASE_DIR, "challenge_solver_cache.json")
-        if os.path.exists(bundled_cache):
-            with yt_dlp.YoutubeDL() as ydl:
-                cached = ydl.cache.load("challenge-solver", "lib")
-                if not cached or not isinstance(cached, dict) or not cached.get("code"):
-                    with open(bundled_cache, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    ydl.cache.store("challenge-solver", "lib", data)
-                    logger.info("Successfully populated yt-dlp challenge-solver cache from bundled asset.")
-    except Exception as e:
-        logger.warning(f"Could not initialize challenge-solver cache: {e}")
-
-
-# تهيئة الكاش مسبقاً
-_ensure_challenge_solver_cached()
 
 
 def get_cookie_file_path() -> Optional[str]:
@@ -167,7 +142,7 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
             'Accept-Language': 'en-US,en;q=0.9',
         },
         'format_sort': ['lang:orig', 'lang', 'quality', 'res', 'fps'],
-        'remote_components': {'ejs:github'},
+        'cachedir': os.path.join(DATA_DIR, '.cache', 'yt-dlp-ejs'),
         'socket_timeout': 15,
     }
 
@@ -335,11 +310,11 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
 
         if not info:
             try:
-                logger.info(f"Strategy 1B (Cookies Multi-Client): Retrying with cookies + tv_downgraded/web_creator/mweb for URL: {url}")
+                logger.info(f"Strategy 1B (Cookies Multi-Client): Retrying with cookies + tv_downgraded/mweb for URL: {url}")
                 info = _run_yt_dlp(
                     url,
                     use_cookies=True,
-                    custom_clients=['tv_downgraded', 'web_creator', 'mweb', 'web_safari']
+                    custom_clients=['tv_downgraded', 'mweb', 'web_safari']
                 )
                 strategy_used = "cookies_multi_client"
             except Exception as e:
@@ -348,51 +323,25 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
                 if _is_unrecoverable_video_error(e):
                     raise e
 
-    # مرحلة 2: تجربة مشغل tv_downgraded و web_creator بدون كوكيز
-    if not info:
+    guest_clients = (
+        ("tv_downgraded_guest", ["tv_downgraded"]),
+        ("android_vr_guest", ["android_vr", "ios", "android"]),
+        ("web_embedded_guest", ["web_embedded", "mweb"]),
+        ("guest_default", None),
+    )
+    for strategy, clients in guest_clients:
+        if info:
+            break
         try:
-            logger.info("Strategy 2 (TV Downgraded Guest): Retrying with tv_downgraded without cookies...")
-            info = _run_yt_dlp(url, use_cookies=False, custom_clients=['tv_downgraded'])
-            strategy_used = "tv_downgraded_guest"
+            info = _run_yt_dlp(url, use_cookies=False, custom_clients=clients)
+            strategy_used = strategy
         except Exception as e:
             last_error = e
-            logger.warning(f"Strategy 2 (TV Downgraded) failed: {e}")
+            logger.warning("Guest extraction %s failed: %s", strategy, e)
+            if "sign in to confirm" in str(e).lower():
+                break
             if _is_unrecoverable_video_error(e):
-                raise e
-
-    # مرحلة 3: تجربة مشغلات الهاتف والواقع الافتراضي android_vr و ios بدون كوكيز
-    if not info:
-        try:
-            logger.info("Strategy 3 (Android VR / iOS Guest): Retrying with android_vr, ios without cookies...")
-            info = _run_yt_dlp(url, use_cookies=False, custom_clients=['android_vr', 'ios', 'android'])
-            strategy_used = "android_vr_guest"
-        except Exception as e:
-            last_error = e
-            logger.warning(f"Strategy 3 (Android VR) failed: {e}")
-            if _is_unrecoverable_video_error(e):
-                raise e
-
-    # مرحلة 4: تجربة مشغل web_embedded و mweb بدون كوكيز
-    if not info:
-        try:
-            logger.info("Strategy 4 (Web Embedded Guest): Retrying with web_embedded, mweb without cookies...")
-            info = _run_yt_dlp(url, use_cookies=False, custom_clients=['web_embedded', 'mweb'])
-            strategy_used = "web_embedded_guest"
-        except Exception as e:
-            last_error = e
-            logger.warning(f"Strategy 4 (Web Embedded) failed: {e}")
-            if _is_unrecoverable_video_error(e):
-                raise e
-
-    # مرحلة 5: المحاولة كزائر افتراضي (Pure Guest fallback)
-    if not info:
-        try:
-            logger.info("Strategy 5 (Generic Guest): Retrying as standard guest...")
-            info = _run_yt_dlp(url, use_cookies=False)
-            strategy_used = "guest_default"
-        except Exception as e:
-            last_error = e
-            logger.error(f"Strategy 5 (Generic Guest) failed: {e}")
+                raise
 
     if not info:
         err_str = str(last_error) if last_error else "Unknown error"

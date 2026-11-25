@@ -54,16 +54,6 @@ def get_writable_data_dir() -> str:
         os.makedirs(tmp_config, exist_ok=True)
         os.environ["XDG_CACHE_HOME"] = tmp_cache
         os.environ["XDG_CONFIG_HOME"] = tmp_config
-        solver_src = os.path.join(BASE_DIR, "challenge_solver_cache.json")
-        if os.path.exists(solver_src):
-            solver_dst_dir = os.path.join(tmp_cache, "yt-dlp", "challenge-solver")
-            os.makedirs(solver_dst_dir, exist_ok=True)
-            solver_dst = os.path.join(solver_dst_dir, "lib.json")
-            if not os.path.exists(solver_dst):
-                try:
-                    shutil.copy2(solver_src, solver_dst)
-                except Exception:
-                    pass
         logger.info(f"Root directory is read-only; switched writable DATA_DIR to {candidate}")
 
     # نسخ الملفات الأولية من BASE_DIR إلى DATA_DIR إن لم تكن موجودة بعد

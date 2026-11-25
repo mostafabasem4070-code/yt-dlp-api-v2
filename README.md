@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/mostafabasem4070-code/yt-dlp-api-v2
 
 ### ماذا يثبّت الأمر الواحد تلقائياً؟
 - ✅ تحديث النظام وتثبيت **Python 3 + Virtualenv** و **FFmpeg** و **Xvfb** وكافة مكتبات **Playwright Chromium**.
-- ✅ تثبيت **Node.js 20 LTS** و **Deno** وتجهيز كاش فك تحديات يوتيوب (`challenge_solver_cache.json`).
+- ✅ تثبيت **Node.js 20 LTS** و **Deno** وتثبيت حزمة EJS المتوافقة مع yt-dlp.
 - ✅ إنشاء وتفعيل خدمة النظام الخلفية **`yt-dlp-api.service`** عبر `systemd` لتعمل تلقائياً عند إعادة تشغيل السيرفر.
 - ✅ تثبيت وإعداد **Nginx Reverse Proxy** على المنفذ `80` مع تعطيل `proxy_buffering` لمسارات البث المباشر `/api/stream` ودمج FFmpeg.
 - ✅ تثبيت **Certbot (Let's Encrypt)** مع تفعيل التجديد التلقائي للشهادات (`certbot.timer` + Deploy Hook لإعادة تحميل Nginx).
