@@ -35,9 +35,6 @@ async function loadSecuritySettings() {
         const forceIpv6Toggle = document.getElementById('forceIpv6Toggle');
         if (forceIpv6Toggle) forceIpv6Toggle.checked = !!data.force_ipv6;
         
-        const useOauth2Toggle = document.getElementById('useOauth2Toggle');
-        if (useOauth2Toggle) useOauth2Toggle.checked = !!data.use_oauth2;
-        
         const poTokenInput = document.getElementById('poTokenInput');
         if (poTokenInput) poTokenInput.value = data.po_token || '';
         
@@ -296,7 +293,7 @@ async function handleToggleAdvancedSettings() {
     const isStrict = document.getElementById('strictModeToggle') ? document.getElementById('strictModeToggle').checked : false;
     const isExtractOnly = document.getElementById('extractOnlyModeToggle') ? document.getElementById('extractOnlyModeToggle').checked : true;
     const isForceIpv6 = document.getElementById('forceIpv6Toggle') ? document.getElementById('forceIpv6Toggle').checked : false;
-    const isUseOauth2 = document.getElementById('useOauth2Toggle') ? document.getElementById('useOauth2Toggle').checked : false;
+    const isUseOauth2 = false;
     const poToken = document.getElementById('poTokenInput') ? document.getElementById('poTokenInput').value.trim() : '';
     const visitorData = document.getElementById('visitorDataInput') ? document.getElementById('visitorDataInput').value.trim() : '';
     const alertsEnabled = document.getElementById('alertsEnabledToggle') ? document.getElementById('alertsEnabledToggle').checked : true;

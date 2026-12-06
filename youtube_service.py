@@ -196,10 +196,8 @@ def _run_yt_dlp(
     ipv6_opts = _build_ipv6_opts(sec_cfg, has_cookies=will_use_cookies)
     ydl_opts.update(ipv6_opts)
 
-    if sec_cfg.get("use_oauth2"):
-        ydl_opts['username'] = 'oauth2'
-        ydl_opts['password'] = ''
-        logger.info("Using OAuth2 authentication.")
+    # ملاحظة: أوقفت يوتيوب و yt-dlp مصادقة OAuth2 نهائياً (Login with OAuth is no longer supported)
+    # لذلك نتجاهل use_oauth2 تماماً ونعتمد على الكوكيز + محرك PO Token التلقائي.
 
     js_conf = _get_js_runtime_config()
     if js_conf:

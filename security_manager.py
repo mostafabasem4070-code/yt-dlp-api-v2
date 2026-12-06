@@ -145,6 +145,10 @@ def _load_config() -> Dict[str, Any]:
                 if "extract_only_mode" not in cfg:
                     cfg["extract_only_mode"] = os.getenv("EXTRACT_ONLY_MODE", "true").lower() in ("true", "1", "yes")
                     needs_save = True
+                # تعطيل خيار OAuth2 الملغى رسمياً من يوتيوب و yt-dlp تلقائياً إذا كان مفعلاً في ملف سابق
+                if cfg.get("use_oauth2"):
+                    cfg["use_oauth2"] = False
+                    needs_save = True
 
                 _CONFIG_CACHE = cfg
                 _CONFIG_MTIME = mtime
@@ -461,8 +465,8 @@ def update_security_preferences(
 
     if force_ipv6 is not None:
         cfg["force_ipv6"] = force_ipv6
-    if use_oauth2 is not None:
-        cfg["use_oauth2"] = use_oauth2
+    # لم يعد OAuth2 مدعوماً في yt-dlp؛ يُثبت على False دائماً لمنع تعطل الاستخراج
+    cfg["use_oauth2"] = False
     if po_token is not None:
         cfg["po_token"] = po_token.strip()
     if visitor_data is not None:
