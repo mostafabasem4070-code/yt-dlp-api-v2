@@ -40,6 +40,57 @@ def _run_quick_cmd(cmd: List[str], timeout: int = 4) -> Tuple[bool, str]:
         return False, str(e)
 
 
+def check_pot_provider_health() -> Dict[str, Any]:
+    """فحص حالة خادم توليد رموز الأصالة PO Token المحلي (bgutil-pot)."""
+    try:
+        from pot_provider_service import get_pot_provider_status
+        st = get_pot_provider_status()
+        if st.get("active"):
+            return {
+                "key": "pot_provider",
+                "name": "BotGuard PO Token Engine (محرك رموز الأصالة)",
+                "category": "engine",
+                "state": "running",
+                "state_text": f"يعمل بنشاط على {st.get('endpoint')}",
+                "installed": True,
+                "status": "healthy",
+                "version": "bgutil-pot v1+",
+                "path": st.get("binary_path"),
+                "message": "نشط ويولّد رموز GVS/Player PO Token تلقائياً لتجاوز قيود SABR وحظر البوت على خوادم السحابة.",
+                "badge": "نشط ومفعل ✓",
+                "action_type": None
+            }
+        return {
+            "key": "pot_provider",
+            "name": "BotGuard PO Token Engine (محرك رموز الأصالة)",
+            "category": "engine",
+            "state": "warning",
+            "state_text": "قيد التجهيز التلقائي بالخلفية",
+            "installed": bool(st.get("binary_path")),
+            "status": "warning",
+            "version": None,
+            "path": st.get("binary_path"),
+            "message": "جاري مزامنة خادم bgutil-pot ومكتبة الإضافة تلقائياً عبر خدمة التحديث الخلفية.",
+            "badge": "قيد التجهيز",
+            "action_type": "update_ytdlp"
+        }
+    except Exception as e:
+        return {
+            "key": "pot_provider",
+            "name": "BotGuard PO Token Engine (محرك رموز الأصالة)",
+            "category": "engine",
+            "state": "warning",
+            "state_text": "غير نشط حالياً",
+            "installed": False,
+            "status": "warning",
+            "version": None,
+            "path": None,
+            "message": f"ملاحظة فحص محرك PO Token: {e}",
+            "badge": "احتياطي",
+            "action_type": None
+        }
+
+
 def check_deno_health() -> Dict[str, Any]:
     """فحص حالة محرك Deno لحل تحديات الجافاسكريبت والتوقيع (n-challenge)."""
     deno_path = shutil.which("deno")
@@ -691,6 +742,7 @@ def get_full_monitoring_report() -> Dict[str, Any]:
     ytdlp_info = check_ytdlp_health()
     node_info = check_node_health()
     deno_info = check_deno_health()
+    pot_info = check_pot_provider_health()
     ffmpeg_info = check_ffmpeg_health()
     network_info = check_youtube_connectivity()
     updater_worker_info = check_updater_worker_health()
@@ -706,6 +758,7 @@ def get_full_monitoring_report() -> Dict[str, Any]:
         extraction_stats_info,
         node_info,
         deno_info,
+        pot_info,
         ffmpeg_info,
         streaming_info,
         updater_worker_info,
@@ -768,6 +821,7 @@ def get_full_monitoring_report() -> Dict[str, Any]:
             "ytdlp": ytdlp_info,
             "node": node_info,
             "deno": deno_info,
+            "pot_provider": pot_info,
             "ffmpeg": ffmpeg_info,
             "network": network_info,
             "auto_updater": updater_worker_info,

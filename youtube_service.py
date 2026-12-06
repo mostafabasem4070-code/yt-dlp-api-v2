@@ -9,6 +9,8 @@ import tempfile
 from typing import Dict, Any, List, Optional, Tuple
 import yt_dlp
 from log_manager import YtDlpLogger
+from pot_provider_service import start_pot_provider_daemon
+from updater_service import ytdlp_execution_guard
 from cookie_manager import (
     get_active_cookie_path,
     save_cookies_content,
@@ -129,15 +131,48 @@ def _build_ipv6_opts(sec_cfg: Dict[str, Any], has_cookies: bool) -> Dict[str, An
     return opts
 
 
-def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[List[str]] = None) -> Dict[str, Any]:
-    """تنفيذ استخراج yt-dlp بأعلى سرعة ودون أي تأخير مصطنع مع دعم تدوير الكوكيز."""
+def _has_playable_media_formats(info: Optional[Dict[str, Any]]) -> bool:
+    """التأكد من أن الاستجابة تحتوي على مسارات فيديو أو صوت فعلية قابلة للتشغيل وليس صور مصغرة (Storyboards) فقط."""
+    if not info:
+        return False
+    for f in info.get("formats") or []:
+        if not f.get("url"):
+            continue
+        proto = str(f.get("protocol") or "").lower()
+        ext = str(f.get("ext") or "").lower()
+        if proto == "mhtml" or ext == "mhtml":
+            continue
+        vcodec = f.get("vcodec") or "none"
+        acodec = f.get("acodec") or "none"
+        if vcodec != "none" or acodec != "none":
+            return True
+    return False
+
+
+def _run_yt_dlp(
+    url: str,
+    use_cookies: bool = True,
+    custom_clients: Optional[List[str]] = None,
+    excluded_cookie_ids: Optional[set] = None
+) -> Dict[str, Any]:
+    """تنفيذ استخراج yt-dlp بأعلى سرعة مع دعم تدوير الكوكيز، ومكونات EJS عن بُعد، وخادم PO Token التلقائي."""
+    import yt_dlp as ytdlp_mod
+
+    # ضمان تشغيل خادم PO Token المحلي إن كان مثبتاً (بدون حظر أو انتظار تنزيل أثناء الطلب)
+    try:
+        start_pot_provider_daemon(allow_download=False)
+    except Exception:
+        pass
+
+    ytd_logger = YtDlpLogger()
     ydl_opts: Dict[str, Any] = {
         'quiet': False,
         'no_warnings': False,
         'skip_download': True,
         'extract_flat': False,
         'noplaylist': True,
-        'logger': YtDlpLogger(),
+        'logger': ytd_logger,
+        'remote_components': ['ejs:github', 'ejs:npm'],
         'http_headers': {
             'Accept-Language': 'en-US,en;q=0.9',
         },
@@ -153,7 +188,7 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
 
     cookie_content = None
     if use_cookies:
-        cookie_content, pool_entry_id = get_rotated_cookie_content()
+        cookie_content, pool_entry_id = get_rotated_cookie_content(exclude_ids=excluded_cookie_ids)
 
     will_use_cookies = bool(use_cookies and cookie_content and len(cookie_content.strip()) > 20)
 
@@ -176,13 +211,13 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
             with open(runtime_cookie, "w", encoding="utf-8") as cf:
                 cf.write(cookie_content)
             ydl_opts['cookiefile'] = runtime_cookie
-            logger.info(f"Using active cookie session (pool_id={pool_entry_id or 'disk'})")
+            logger.info(f"Using active cookie session (pool_id={pool_entry_id or 'auto'})")
         else:
-            logger.info("Cookie requested but no valid cookies found; proceeding as guest.")
+            logger.info("Cookie requested but no healthy cookies available; proceeding as guest.")
     else:
         logger.info("Explicitly attempting extraction without cookies (guest mode).")
 
-    extractor_args_youtube = {}
+    extractor_args_youtube: Dict[str, Any] = {}
 
     if custom_clients:
         extractor_args_youtube['player_client'] = custom_clients
@@ -195,12 +230,12 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
         if po_token and visitor_data:
             extractor_args_youtube['po_token'] = [f"web+{po_token}", f"mweb+{po_token}"]
             extractor_args_youtube['visitor_data'] = [visitor_data]
-            logger.info("Injected PO Token and Visitor Data (Guest mode).")
+            logger.info("Injected manual PO Token and Visitor Data (Guest mode).")
         elif visitor_data:
             extractor_args_youtube['visitor_data'] = [visitor_data]
     elif po_token:
         extractor_args_youtube['po_token'] = [f"web+{po_token}", f"mweb+{po_token}"]
-        logger.info("Injected PO Token with active cookies.")
+        logger.info("Injected manual PO Token with active cookies.")
 
     if extractor_args_youtube:
         ydl_opts['extractor_args'] = {
@@ -213,10 +248,21 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
         logger.info("Using configured proxy.")
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if not info:
-                raise ValueError("No video data returned by yt-dlp.")
+        with ytdlp_execution_guard():
+            import yt_dlp as ytdlp_mod
+            with ytdlp_mod.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+                if not info:
+                    raise ValueError("No video data returned by yt-dlp.")
+                if not _has_playable_media_formats(info):
+                    raise RuntimeError("Only storyboard images returned; no playable media formats available.")
+
+        if ytd_logger.saw_ejs_hash_mismatch:
+            try:
+                from updater_service import reload_ytdlp_runtime_modules
+                reload_ytdlp_runtime_modules()
+            except Exception:
+                pass
 
         # بعد خروج with yt_dlp.YoutubeDL يتم حفظ الكوكيز المدوّرة في runtime_cookie تلقائياً
         if pool_entry_id:
@@ -231,11 +277,23 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
                 pass
         return info
     except Exception as e:
+        if ytd_logger.saw_ejs_hash_mismatch:
+            try:
+                from updater_service import reload_ytdlp_runtime_modules
+                reload_ytdlp_runtime_modules()
+            except Exception:
+                pass
+
         err_msg = str(e)
         err_lower = err_msg.lower()
 
-        if pool_entry_id and any(k in err_lower for k in ["sign in", "reloaded", "bot", "cookies"]):
+        is_cookie_session_fault = any(
+            k in err_lower for k in ("sign in to confirm", "the page needs to be reloaded", "cookies are no longer valid")
+        )
+        if pool_entry_id and is_cookie_session_fault:
             report_cookie_usage(pool_entry_id, success=False, error_msg=err_msg)
+            if excluded_cookie_ids is not None:
+                excluded_cookie_ids.add(pool_entry_id)
 
         if ydl_opts.get('source_address') == '::' and any(kw in err_lower for kw in [
             'no remote ipv6', 'network is unreachable', 'winerror 10051',
@@ -246,11 +304,13 @@ def _run_yt_dlp(url: str, use_cookies: bool = True, custom_clients: Optional[Lis
             fallback_opts = dict(ydl_opts)
             fallback_opts.pop('source_address', None)
             fallback_opts.pop('force_ipv6', None)
-            with yt_dlp.YoutubeDL(fallback_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if not info:
-                    raise ValueError("No video data returned by yt-dlp on IPv4 fallback.")
-                return info
+            with ytdlp_execution_guard():
+                import yt_dlp as ytdlp_mod
+                with ytdlp_mod.YoutubeDL(fallback_opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                    if not info or not _has_playable_media_formats(info):
+                        raise ValueError("No playable video data returned by yt-dlp on IPv4 fallback.")
+                    return info
         raise e
     finally:
         if runtime_cookie and os.path.exists(runtime_cookie):
@@ -292,43 +352,58 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
     last_error = None
     strategy_used = "unknown"
 
-    # التحقق الفعلي من توفر كوكيز صالحة (في المسبح أو على القرص)
-    cookie_content, _ = get_rotated_cookie_content()
+    # التحقق الفعلي من توفر كوكيز صحية غير معزولة
+    failed_cookie_ids: set = set()
+    cookie_content, _ = get_rotated_cookie_content(exclude_ids=failed_cookie_ids)
     has_cookies = bool(cookie_content and len(cookie_content.strip()) > 20)
 
     # مرحلة 1: المحاولة باستخدام الكوكيز النشطة إذا كانت متوفرة
     if has_cookies:
+        s1a_err_lower = ""
         try:
             logger.info(f"Strategy 1A (Cookies Standard): Full extraction with cookies for URL: {url}")
-            info = _run_yt_dlp(url, use_cookies=True)
+            info = _run_yt_dlp(url, use_cookies=True, excluded_cookie_ids=failed_cookie_ids)
             strategy_used = "cookies_standard"
         except Exception as e:
             last_error = e
+            s1a_err_lower = str(e).lower()
             logger.warning(f"Strategy 1A (Cookies Standard) failed: {e}")
             if _is_unrecoverable_video_error(e):
                 raise e
 
+        # لا نعيد المحاولة بالكوكيز في 1B إلا إذا كانت جلسة الكوكيز نفسها سليمة (خطأ SABR/صيغ فقط)
+        # أو كان يوجد حساب كوكيز آخر سليم في المسبح غير الذي فشل للتو!
         if not info:
-            try:
-                logger.info(f"Strategy 1B (Cookies Multi-Client): Retrying with cookies + tv_downgraded/mweb for URL: {url}")
-                info = _run_yt_dlp(
-                    url,
-                    use_cookies=True,
-                    custom_clients=['tv_downgraded', 'mweb', 'web_safari']
-                )
-                strategy_used = "cookies_multi_client"
-            except Exception as e:
-                last_error = e
-                logger.warning(f"Strategy 1B (Cookies Multi-Client) failed: {e}")
-                if _is_unrecoverable_video_error(e):
-                    raise e
+            next_cookie, _ = get_rotated_cookie_content(exclude_ids=failed_cookie_ids)
+            has_alternate_cookie = bool(next_cookie and len(next_cookie.strip()) > 20)
+            is_sabr_or_format_issue = any(
+                k in s1a_err_lower for k in ("requested format is not available", "only images", "storyboard", "missing a url")
+            )
+            if has_alternate_cookie or is_sabr_or_format_issue:
+                try:
+                    # استخدام مشغلات متوافقة مع الكوكيز وتتجاوز SABR دون التسبب في خطأ The page needs to be reloaded
+                    logger.info(f"Strategy 1B (Cookies Non-SABR Clients): Retrying with tv_simply/web_safari/tv for URL: {url}")
+                    info = _run_yt_dlp(
+                        url,
+                        use_cookies=True,
+                        custom_clients=['tv_simply', 'web_safari', 'tv', 'web_creator'],
+                        excluded_cookie_ids=failed_cookie_ids if not is_sabr_or_format_issue else None
+                    )
+                    strategy_used = "cookies_multi_client"
+                except Exception as e:
+                    last_error = e
+                    logger.warning(f"Strategy 1B (Cookies Non-SABR Clients) failed: {e}")
+                    if _is_unrecoverable_video_error(e):
+                        raise e
+            else:
+                logger.info("Skipping Strategy 1B because active cookie session was rejected by YouTube and no alternate cookie is available.")
 
     guest_clients = (
-        ("tv_downgraded_guest", ["tv_downgraded"]),
-        ("android_vr_guest", ["android_vr", "ios", "android"]),
-        ("web_embedded_guest", ["web_embedded", "mweb"]),
-        ("guest_default", None),
+        ("mobile_vr_ios_guest", ["android_vr", "ios"]),
+        ("tv_safari_guest", ["tv_simply", "web_safari", "mweb"]),
+        ("embedded_tv_guest", ["web_embedded", "tv_downgraded"]),
     )
+    bot_block_hits = 0
     for strategy, clients in guest_clients:
         if info:
             break
@@ -337,11 +412,15 @@ def extract_youtube_info(url: str) -> Dict[str, Any]:
             strategy_used = strategy
         except Exception as e:
             last_error = e
+            err_l = str(e).lower()
             logger.warning("Guest extraction %s failed: %s", strategy, e)
-            if "sign in to confirm" in str(e).lower():
-                break
             if _is_unrecoverable_video_error(e):
                 raise
+            if "sign in to confirm" in err_l:
+                bot_block_hits += 1
+                # نسمح بتجربة فئتين مختلفتين على الأقل (Mobile/VR ثم TV/Web مع PO Token) قبل التوقف
+                if bot_block_hits >= 2:
+                    break
 
     if not info:
         err_str = str(last_error) if last_error else "Unknown error"

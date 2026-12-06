@@ -559,6 +559,7 @@ def add_or_update_pool_entry(
         existing["has_auth"] = is_authed
         existing["updated_at"] = now_str
         existing["fail_count"] = 0
+        existing["quarantined_until"] = 0
         existing["enabled"] = True
         if label:
             existing["label"] = label
@@ -576,6 +577,7 @@ def add_or_update_pool_entry(
             "updated_at": now_str,
             "uses_count": 0,
             "fail_count": 0,
+            "quarantined_until": 0,
             "last_error": "",
             "enabled": True,
             "netscape_content": netscape_content
@@ -589,21 +591,27 @@ def add_or_update_pool_entry(
 def get_cookie_pool_summary() -> List[Dict[str, Any]]:
     """إرجاع قائمة كافة حسابات الكوكيز في المسبح مع حالتها الصحية الحالية."""
     pool = _load_cookie_pool_raw()
+    now_ts = time.time()
     summary = []
     for item in pool:
         raw_ns = item.get("netscape_content", "")
         cookies, _ = parse_raw_cookie_input(raw_ns)
         health = analyze_cookies_health(cookies)
+        q_until = float(item.get("quarantined_until") or 0)
+        is_quarantined = q_until > now_ts
+        quarantine_mins_left = max(1, int((q_until - now_ts) // 60)) if is_quarantined else 0
         summary.append({
             "id": item.get("id"),
             "label": item.get("label"),
             "fingerprint": item.get("fingerprint"),
             "cookies_count": len(cookies),
             "has_auth": health.get("has_auth", False),
-            "status": health.get("status", "unknown"),
+            "status": "quarantined" if is_quarantined else health.get("status", "unknown"),
             "expiry_countdown": health.get("expiry_countdown", "--"),
             "days_until_expiry": health.get("days_until_expiry", 0),
             "is_expired": health.get("is_expired", False),
+            "is_quarantined": is_quarantined,
+            "quarantine_mins_left": quarantine_mins_left,
             "uses_count": item.get("uses_count", 0),
             "fail_count": item.get("fail_count", 0),
             "last_error": item.get("last_error", ""),
@@ -644,6 +652,7 @@ def activate_pool_cookie(cookie_id: str) -> bool:
         return False
     target["enabled"] = True
     target["fail_count"] = 0
+    target["quarantined_until"] = 0
     _save_cookie_pool_raw(pool)
 
     target_path = COOKIES_FILE or DEFAULT_COOKIES_FILE
@@ -652,33 +661,75 @@ def activate_pool_cookie(cookie_id: str) -> bool:
     return True
 
 
-def get_rotated_cookie_content() -> Tuple[Optional[str], Optional[str]]:
+def get_rotated_cookie_content(exclude_ids: Optional[set] = None) -> Tuple[Optional[str], Optional[str]]:
     """
-    اختيار أفضل حساب كوكيز نشط من المسبح بطريقة التناوب الذكي (Round-Robin):
+    اختيار أفضل حساب كوكيز نشط من المسبح بطريقة التناوب الذكي (Round-Robin) مع العزل المؤقت للكوكيز التالفة:
     يعيد (netscape_content, pool_entry_id).
+    لا يتراجع لملف القرص إذا كانت الكوكيز الموجودة فيه معطلة أو معزولة في المسبح لمنع تكرار خطأ pool_id=disk.
     """
     global _POOL_RR_INDEX
+    now_ts = time.time()
+    excluded = exclude_ids or set()
     pool = _load_cookie_pool_raw()
+    pool_dirty = False
+
+    # إذا وُجد ملف كوكيز على القرص غير مسجل في المسبح بعد، نسجله تلقائياً ليخضع للتتبع والعزل الذكي
+    cookie_path = get_active_cookie_path()
+    if cookie_path:
+        try:
+            with open(cookie_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw_disk = f.read()
+            disk_cookies, _ = parse_raw_cookie_input(raw_disk)
+            if disk_cookies:
+                disk_fp = _compute_cookie_fingerprint(disk_cookies)
+                if not any(item.get("fingerprint") == disk_fp for item in pool):
+                    disk_health = analyze_cookies_health(disk_cookies)
+                    if not disk_health.get("is_expired", False) and disk_health.get("has_auth", False):
+                        enrolled = add_or_update_pool_entry(
+                            disk_cookies,
+                            convert_cookies_to_netscape(disk_cookies),
+                            label=f"جلسة القرص التلقائية ({disk_fp[:6]})"
+                        )
+                        pool = _load_cookie_pool_raw()
+                        logger.info(f"Auto-enrolled disk cookie into pool (id={enrolled.get('id')})")
+        except Exception:
+            pass
+
     authed_entries = []
     fallback_entries = []
     for item in pool:
+        item_id = item.get("id")
+        if item_id in excluded:
+            continue
         if not item.get("enabled", True):
             continue
-        if item.get("fail_count", 0) >= 5:
+
+        quarantined_until = float(item.get("quarantined_until") or 0)
+        fail_count = int(item.get("fail_count") or 0)
+        if quarantined_until > now_ts:
             continue
+
+        # إذا انتهت فترة العزل المؤقت أو كان الحساب معزولاً قديماً بدون مؤقت، نمنحه فرصة فحص واحدة
+        if fail_count >= 3:
+            item["fail_count"] = 2
+            item["quarantined_until"] = 0
+            pool_dirty = True
+
         raw_ns = item.get("netscape_content", "")
         if not raw_ns:
             continue
         cookies, _ = parse_raw_cookie_input(raw_ns)
         health = analyze_cookies_health(cookies)
         if not health.get("is_expired", False) and len(cookies) > 0:
-            # إعادة تحويل الكوكيز بعد ضمان نسخ .youtube.com
             enriched_ns = convert_cookies_to_netscape(cookies)
             item_copy = dict(item, netscape_content=enriched_ns)
             if health.get("has_auth", False):
                 authed_entries.append(item_copy)
             else:
                 fallback_entries.append(item_copy)
+
+    if pool_dirty:
+        _save_cookie_pool_raw(pool)
 
     healthy_entries = authed_entries if authed_entries else fallback_entries
     if healthy_entries:
@@ -687,18 +738,6 @@ def get_rotated_cookie_content() -> Tuple[Optional[str], Optional[str]]:
         chosen = healthy_entries[idx]
         return chosen.get("netscape_content"), chosen.get("id")
 
-    # التراجع للملف النشط على القرص إذا كان المسبح فارغاً
-    cookie_path = get_active_cookie_path()
-    if cookie_path:
-        try:
-            with open(cookie_path, "r", encoding="utf-8", errors="ignore") as f:
-                raw_disk = f.read()
-            cookies, _ = parse_raw_cookie_input(raw_disk)
-            health = analyze_cookies_health(cookies)
-            if not health.get("is_expired", False) and health.get("has_auth", False):
-                return convert_cookies_to_netscape(cookies), None
-        except Exception:
-            pass
     return None, None
 
 
@@ -737,7 +776,7 @@ def persist_rotated_cookie_content(pool_id: Optional[str], updated_netscape: str
 
 
 def report_cookie_usage(pool_id: Optional[str], success: bool, error_msg: str = ""):
-    """تسجيل نتيجة استخدام الكوكيز لتحديث العدادات أو تعطيل الكوكيز التالفة وإرسال تنبيه."""
+    """تسجيل نتيجة استخدام الكوكيز لتحديث العدادات أو عزل الكوكيز التالفة مؤقتاً وإرسال تنبيه."""
     if not pool_id:
         return
     pool = _load_cookie_pool_raw()
@@ -748,21 +787,51 @@ def report_cookie_usage(pool_id: Optional[str], success: bool, error_msg: str = 
     if success:
         target["uses_count"] = target.get("uses_count", 0) + 1
         target["fail_count"] = 0
+        target["quarantined_until"] = 0
         target["last_error"] = ""
     else:
-        target["fail_count"] = target.get("fail_count", 0) + 1
+        err_lower = (error_msg or "").lower()
+        is_hard_session_error = any(
+            k in err_lower for k in ("the page needs to be reloaded", "sign in to confirm", "account has been terminated")
+        )
+        step = 2 if "the page needs to be reloaded" in err_lower else 1
+        target["fail_count"] = int(target.get("fail_count") or 0) + step
         target["last_error"] = error_msg[:200]
-        if target["fail_count"] >= 3:
+
+        if target["fail_count"] >= 3 or is_hard_session_error and target["fail_count"] >= 2:
+            cooldown_sec = 1800 if "the page needs to be reloaded" in err_lower else 900
+            target["quarantined_until"] = int(time.time()) + cooldown_sec
+            logger.warning(
+                f"Quarantined cookie '{target.get('label')}' (id={pool_id}) for {cooldown_sec // 60}m due to: {error_msg[:120]}"
+            )
             try:
                 from security_manager import send_system_alert
                 send_system_alert(
-                    title="تنبيه صلاحية الكوكيز (Cookie Pool)",
-                    message=f"الحساب `{target.get('label')}` فشل {target['fail_count']} مرات متتالية.\nالسبب: `{error_msg[:120]}`",
+                    title="تنبيه عزل جلسة كوكيز تالفة (Cookie Pool)",
+                    message=(
+                        f"الحساب `{target.get('label')}` واجه رفضاً من يوتيوب وتم عزله مؤقتاً لمدة {cooldown_sec // 60} دقيقة لتجنب تعطيل الاستخراج.\n"
+                        f"السبب: `{error_msg[:140]}`\n"
+                        f"يُنصح بإعادة تسجيل الدخول لحساب يوتيوب عبر المتصفح المدمج أو تصدير كوكيز جديدة من نافذة متصفح خفي (Incognito)."
+                    ),
                     level="warning"
                 )
             except Exception:
                 pass
     _save_cookie_pool_raw(pool)
+
+
+def reset_quarantined_cookies() -> int:
+    """إعادة تصفير العزل المؤقت لجميع الكوكيز (مفيد بعد تحديث محرك yt-dlp / EJS)."""
+    pool = _load_cookie_pool_raw()
+    reset_count = 0
+    for item in pool:
+        if item.get("fail_count", 0) > 0 or item.get("quarantined_until", 0) > 0:
+            item["fail_count"] = 0
+            item["quarantined_until"] = 0
+            reset_count += 1
+    if reset_count > 0:
+        _save_cookie_pool_raw(pool)
+    return reset_count
 
 
 def save_cookies_content(raw_input: str, label: Optional[str] = None) -> Dict[str, Any]:

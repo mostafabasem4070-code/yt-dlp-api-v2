@@ -51,6 +51,7 @@ def setup_logging_capture():
         "health_monitor",
         "updater_service",
         "server_manager",
+        "pot_provider_service",
         "yt-dlp",
     ]
     for name in loggers_to_configure:
@@ -67,6 +68,9 @@ _ytdlp_std_logger = logging.getLogger("yt-dlp")
 
 class YtDlpLogger:
     """مستمع خاص لسجلات yt-dlp لتسجيل كل ما يحدث في الفحص الداخلي دون تكرار."""
+    def __init__(self):
+        self.saw_ejs_hash_mismatch = False
+
     def debug(self, msg: str):
         if not msg.startswith('[debug]'):
             _LOG_BUFFER.append({
@@ -80,6 +84,8 @@ class YtDlpLogger:
         _ytdlp_std_logger.info(msg)
 
     def warning(self, msg: str):
+        if "hash mismatch on challenge solver" in msg.lower():
+            self.saw_ejs_hash_mismatch = True
         _ytdlp_std_logger.warning(msg)
 
     def error(self, msg: str):

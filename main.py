@@ -65,6 +65,7 @@ from updater_service import (
     run_ytdlp_upgrade,
     background_auto_updater
 )
+from pot_provider_service import stop_pot_provider_daemon
 from health_monitor import get_full_monitoring_report
 from security_manager import (
     verify_admin_password,
@@ -149,6 +150,7 @@ async def lifespan(app: FastAPI):
     yield
     if _updater_task_ref and not _updater_task_ref.done():
         _updater_task_ref.cancel()
+    stop_pot_provider_daemon()
     await close_shared_http_client()
     logger.info("Server shutting down.")
 

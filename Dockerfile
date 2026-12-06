@@ -58,11 +58,17 @@ RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 RUN chmod 755 /usr/local/bin/deno
 
+# تثبيت محرك توليد PO Token المحلي السريع (bgutil-pot) لدعم تجاوز SABR وحظر البوت تلقائياً
+RUN ARCH="$(uname -m)" \
+    && if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then ASSET="bgutil-pot-linux-aarch64"; else ASSET="bgutil-pot-linux-x86_64"; fi \
+    && curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest/download/${ASSET}" -o /usr/local/bin/bgutil-pot \
+    && chmod 755 /usr/local/bin/bgutil-pot || true
+
 WORKDIR /app
 
 # تثبيت مكتبات بايثون أولاً للاستفادة من Docker Cache
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade -r requirements.txt
 
 # تثبيت متصفح Chromium وتوابعه النظامية في المسار الموحد /ms-playwright مع منح صلاحيات القراءة والتشغيل لأي مستخدم في الحاوية
 RUN mkdir -p /ms-playwright \

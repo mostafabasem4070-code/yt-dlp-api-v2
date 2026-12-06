@@ -203,6 +203,22 @@ else
     fi
 fi
 
+# 5b. Install bgutil-pot PO Token Server Binary (Bypasses YouTube SABR & Bot checks)
+if ! command -v bgutil-pot >/dev/null 2>&1; then
+    ARCH_NAME="$(uname -m)"
+    if [[ "$ARCH_NAME" == "aarch64" || "$ARCH_NAME" == "arm64" ]]; then
+        POT_ASSET="bgutil-pot-linux-aarch64"
+    else
+        POT_ASSET="bgutil-pot-linux-x86_64"
+    fi
+    if curl -fsSL "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest/download/${POT_ASSET}" -o /usr/local/bin/bgutil-pot 2>/dev/null; then
+        chmod 755 /usr/local/bin/bgutil-pot
+        log_success "تم تثبيت محرك bgutil-pot لتوليد PO Token تلقائياً في /usr/local/bin/bgutil-pot."
+    else
+        log_warn "تعذر تنزيل bgutil-pot أثناء التثبيت — سيقوم السيرفر بتنزيله تلقائياً عند الإقلاع."
+    fi
+fi
+
 # 6. Clone or Update Application Source Code
 log_step "[4/9] تنزيل وتجهيز ملفات المشروع في ${INSTALL_DIR}..."
 mkdir -p "$INSTALL_DIR"
@@ -239,7 +255,7 @@ mkdir -p "$DATA_DIR" "$CACHE_DIR" "$PW_BROWSERS_DIR"
 log_step "[5/9] إنشاء البيئة الافتراضية وتثبيت مكتبات Python و Chromium..."
 python3 -m venv "${INSTALL_DIR}/.venv"
 "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip wheel setuptools
-"${INSTALL_DIR}/.venv/bin/pip" install --no-cache-dir -r "${INSTALL_DIR}/requirements.txt"
+"${INSTALL_DIR}/.venv/bin/pip" install --no-cache-dir --upgrade -r "${INSTALL_DIR}/requirements.txt"
 
 PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS_DIR" "${INSTALL_DIR}/.venv/bin/playwright" install chromium
 PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS_DIR" "${INSTALL_DIR}/.venv/bin/playwright" install-deps chromium >/dev/null 2>&1 || true
